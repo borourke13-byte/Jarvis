@@ -419,7 +419,7 @@ struct FamilyTile: View {
 
 enum FamilyList {
     /// People set up in the hub, or failing that, devices it tracks.
-    static func people(_ hub: HubStore) -> [HubEntity] {
+    @MainActor static func people(_ hub: HubStore) -> [HubEntity] {
         let people = hub.list("person")
         if !people.isEmpty { return people }
         return hub.list("device_tracker")
