@@ -172,17 +172,7 @@ final class HubStore {
             if let user = try? await request(["type": "auth/current_user"]) {
                 userName = user["name"]?.string
             }
-            if let registry = try? await request(["type": "config/entity_registry/list"]) {
-                var platformMap: [String: String] = [:]
-                var deviceMap: [String: String] = [:]
-                for item in registry.array ?? [] {
-                    guard let id = item["entity_id"]?.string else { continue }
-                    if let platform = item["platform"]?.string { platformMap[id] = platform }
-                    if let device = item["device_id"]?.string { deviceMap[id] = device }
-                }
-                platforms = platformMap
-                deviceIds = deviceMap
-            }
+            await loadRegistry()
         } catch {
             return
         }
@@ -193,6 +183,34 @@ final class HubStore {
                 await self.refreshForecast()
                 try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
             }
+        }
+    }
+
+    /// Reads which connector made each entity. Runs at connect, and again
+    /// when the hub reports an entity we haven't seen (a newly added device).
+    private func loadRegistry() async {
+        guard let registry = try? await request(["type": "config/entity_registry/list"]) else { return }
+        var platformMap: [String: String] = [:]
+        var deviceMap: [String: String] = [:]
+        for item in registry.array ?? [] {
+            guard let id = item["entity_id"]?.string else { continue }
+            if let platform = item["platform"]?.string { platformMap[id] = platform }
+            if let device = item["device_id"]?.string { deviceMap[id] = device }
+        }
+        platforms = platformMap
+        deviceIds = deviceMap
+    }
+
+    @ObservationIgnored private var registryReloadPending = false
+
+    private func reloadRegistrySoon() {
+        guard !registryReloadPending else { return }
+        registryReloadPending = true
+        Task {
+            // Wait for a new connector to finish adding all its entities.
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            await self.loadRegistry()
+            self.registryReloadPending = false
         }
     }
 
@@ -210,6 +228,9 @@ final class HubStore {
         case "event":
             guard let data = message["event"]?["data"], let id = data["entity_id"]?.string else { return }
             if let newState = data["new_state"], let entity = HubEntity(json: newState) {
+                if entities[id] == nil && platforms[id] == nil && !platforms.isEmpty {
+                    reloadRegistrySoon()
+                }
                 entities[id] = entity
             } else {
                 entities[id] = nil
