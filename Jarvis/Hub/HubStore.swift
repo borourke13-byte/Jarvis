@@ -42,6 +42,10 @@ final class HubStore {
     private(set) var upcomingEvents: [CalendarEvent] = []
     private(set) var forecast: [ForecastDay] = []
     private(set) var lastReply: String?
+    /// Which connector made each entity (for example "tryfi"), and which
+    /// device it belongs to, from the hub's entity registry.
+    private(set) var platforms: [String: String] = [:]
+    private(set) var deviceIds: [String: String] = [:]
 
     var settings = HubSettings()
 
@@ -167,6 +171,17 @@ final class HubStore {
             entities = fresh
             if let user = try? await request(["type": "auth/current_user"]) {
                 userName = user["name"]?.string
+            }
+            if let registry = try? await request(["type": "config/entity_registry/list"]) {
+                var platformMap: [String: String] = [:]
+                var deviceMap: [String: String] = [:]
+                for item in registry.array ?? [] {
+                    guard let id = item["entity_id"]?.string else { continue }
+                    if let platform = item["platform"]?.string { platformMap[id] = platform }
+                    if let device = item["device_id"]?.string { deviceMap[id] = device }
+                }
+                platforms = platformMap
+                deviceIds = deviceMap
             }
         } catch {
             return
@@ -359,6 +374,19 @@ final class HubStore {
     }
 
     var hasLoaded: Bool { !entities.isEmpty }
+
+    /// Everything one connector made, such as every Fi collar entity.
+    func list(platform: String, domain: String? = nil) -> [HubEntity] {
+        entities.values
+            .filter { platforms[$0.entityId] == platform && (domain == nil || $0.domain == domain) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The other entities on the same device, such as a collar's battery sensor.
+    func siblings(of entity: HubEntity) -> [HubEntity] {
+        guard let device = deviceIds[entity.entityId] else { return [] }
+        return entities.values.filter { $0.entityId != entity.entityId && deviceIds[$0.entityId] == device }
+    }
 
     // MARK: Plumbing
 

@@ -392,37 +392,72 @@ struct FamilyTile: View {
 
     var body: some View {
         let people = FamilyList.people(hub)
-        if people.isEmpty {
+        let pets = FamilyList.pets(hub)
+        if people.isEmpty && pets.isEmpty {
             QuietTile(text: hub.hasLoaded ? "No family members found" : "Waiting for the hub")
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(people.prefix(4)) { person in
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(person.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
-                            .frame(width: 9, height: 9)
-                        Text(person.name)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(Theme.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(FamilyList.whereabouts(person))
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondary)
-                            .lineLimit(1)
-                    }
+                ForEach(people.prefix(pets.isEmpty ? 4 : 3)) { person in
+                    FamilyRow(entity: person, isPet: false)
+                }
+                ForEach(pets.prefix(1)) { pet in
+                    FamilyRow(entity: pet, isPet: true)
                 }
             }
         }
     }
 }
 
+struct FamilyRow: View {
+    let entity: HubEntity
+    let isPet: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if isPet {
+                Image(systemName: "pawprint.fill")
+                    .font(.caption)
+                    .foregroundStyle(entity.state == "home" ? Theme.good : Theme.warm)
+                    .frame(width: 9)
+            } else {
+                Circle()
+                    .fill(entity.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
+                    .frame(width: 9, height: 9)
+            }
+            Text(entity.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(FamilyList.whereabouts(entity))
+                .font(.caption)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
+        }
+    }
+}
+
+@MainActor
 enum FamilyList {
-    /// People set up in the hub, or failing that, devices it tracks.
-    @MainActor static func people(_ hub: HubStore) -> [HubEntity] {
+    /// People set up in the hub, or failing that, devices it tracks (not pets).
+    static func people(_ hub: HubStore) -> [HubEntity] {
         let people = hub.list("person")
         if !people.isEmpty { return people }
-        return hub.list("device_tracker")
+        return hub.list("device_tracker").filter { hub.platforms[$0.entityId] != "tryfi" }
+    }
+
+    /// Dogs wearing a Fi collar, from the community TryFi connector.
+    static func pets(_ hub: HubStore) -> [HubEntity] {
+        hub.list(platform: "tryfi", domain: "device_tracker")
+    }
+
+    /// A pet's sensor whose id contains one of the words, such as "battery".
+    static func petSensor(_ hub: HubStore, pet: HubEntity, matching words: [String]) -> HubEntity? {
+        let sensors = hub.siblings(of: pet).filter { $0.domain == "sensor" }
+        for word in words {
+            if let match = sensors.first(where: { $0.entityId.contains(word) }) { return match }
+        }
+        return nil
     }
 
     static func whereabouts(_ entity: HubEntity) -> String {

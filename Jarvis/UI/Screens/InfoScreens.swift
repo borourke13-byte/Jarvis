@@ -141,25 +141,34 @@ struct FamilyScreen: View {
 
     var body: some View {
         let people = FamilyList.people(hub)
-        let located = people.filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
+        let pets = FamilyList.pets(hub)
+        let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
         if !located.isEmpty {
             Map {
-                ForEach(located) { person in
-                    Annotation(person.name, coordinate: CLLocationCoordinate2D(
-                        latitude: person["latitude"]?.double ?? 0,
-                        longitude: person["longitude"]?.double ?? 0
+                ForEach(located) { entity in
+                    let isPet = pets.contains(entity)
+                    Annotation(entity.name, coordinate: CLLocationCoordinate2D(
+                        latitude: entity["latitude"]?.double ?? 0,
+                        longitude: entity["longitude"]?.double ?? 0
                     )) {
-                        Circle()
-                            .fill(Theme.accent)
-                            .frame(width: 18, height: 18)
-                            .overlay(Circle().stroke(.white, lineWidth: 3))
+                        ZStack {
+                            Circle()
+                                .fill(isPet ? Theme.warm : Theme.accent)
+                                .frame(width: isPet ? 26 : 18, height: isPet ? 26 : 18)
+                                .overlay(Circle().stroke(.white, lineWidth: 3))
+                            if isPet {
+                                Image(systemName: "pawprint.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(Theme.ground)
+                            }
+                        }
                     }
                 }
             }
             .frame(height: 360)
             .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
         }
-        if people.isEmpty {
+        if people.isEmpty && pets.isEmpty {
             WaitingNote(empty: "No family members found in the hub.")
         }
         ForEach(people) { person in
@@ -179,9 +188,62 @@ struct FamilyScreen: View {
                 }
             }
         }
-        NotConnectedNote(
-            title: "Fi collar isn't connected yet",
-            detail: "The dog's location will appear on the map once the Fi collar is hooked up to the hub. Anyone you follow only in Find My's People tab can't be shown yet."
-        )
+        if pets.isEmpty {
+            NotConnectedNote(
+                title: "Fi collar isn't connected yet",
+                detail: "The dog's location will appear on the map once the Fi collar is hooked up to the hub."
+            )
+        } else {
+            ForEach(pets) { pet in
+                PetPanel(pet: pet)
+            }
+        }
+        Text("Anyone you follow only in Find My's People tab can't be shown yet.")
+            .font(.footnote)
+            .foregroundStyle(Theme.secondary)
+    }
+}
+
+struct PetPanel: View {
+    @Environment(HubStore.self) private var hub
+    let pet: HubEntity
+
+    var body: some View {
+        let battery = FamilyList.petSensor(hub, pet: pet, matching: ["battery"])
+        let activity = FamilyList.petSensor(hub, pet: pet, matching: ["activity"])
+        let steps = FamilyList.petSensor(hub, pet: pet, matching: ["daily_steps", "steps"])
+        Panel(padding: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    Image(systemName: "pawprint.fill")
+                        .font(.title2)
+                        .foregroundStyle(Theme.warm)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(pet.name).font(.headline).foregroundStyle(Theme.text)
+                        Text(FamilyList.whereabouts(pet))
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    if pet.isOffline { OfflineBadge() }
+                    Spacer()
+                    if let changed = pet.lastChanged {
+                        Text("since \(changed.relativeText)").font(.caption).foregroundStyle(Theme.secondary)
+                    }
+                }
+                HStack(spacing: 24) {
+                    if let activity, !activity.isOffline {
+                        Label(activity.state.capitalized, systemImage: "figure.walk")
+                    }
+                    if let steps, !steps.isOffline {
+                        Label("\(steps.state) steps", systemImage: "shoeprints.fill")
+                    }
+                    if let battery, !battery.isOffline {
+                        Label("Collar \(battery.state)%", systemImage: "battery.75percent")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(Theme.text)
+            }
+        }
     }
 }
