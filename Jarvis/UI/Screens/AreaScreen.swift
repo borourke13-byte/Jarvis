@@ -115,6 +115,8 @@ struct SprinklersScreen: View {
             )
         } else {
             let running = zones.filter { $0.state == "on" }
+            let locked = WinterLock.isOn(hub)
+            WinterPanel()
             Panel {
                 HStack(spacing: 12) {
                     Image(systemName: running.isEmpty ? "drop" : "drop.fill")
@@ -134,22 +136,24 @@ struct SprinklersScreen: View {
                             Text(zone.name).foregroundStyle(Theme.text).lineLimit(2)
                             if zone.isOffline { OfflineBadge() }
                             Spacer()
-                            Button {
-                                if zone.state == "on" {
-                                    Task { await hub.call("switch", "turn_off", entity: zone.entityId) }
-                                } else {
-                                    zoneToStart = zone
+                            if zone.state == "on" || !locked {
+                                Button {
+                                    if zone.state == "on" {
+                                        Task { await hub.call("switch", "turn_off", entity: zone.entityId) }
+                                    } else {
+                                        zoneToStart = zone
+                                    }
+                                } label: {
+                                    Text(zone.state == "on" ? "Stop" : "Start")
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 16)
+                                        .frame(height: 44)
+                                        .background(zone.state == "on" ? Theme.alert : Theme.accent, in: Capsule())
+                                        .foregroundStyle(Theme.ground)
                                 }
-                            } label: {
-                                Text(zone.state == "on" ? "Stop" : "Start")
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 44)
-                                    .background(zone.state == "on" ? Theme.alert : Theme.accent, in: Capsule())
-                                    .foregroundStyle(Theme.ground)
+                                .buttonStyle(.plain)
+                                .disabled(zone.isOffline)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(zone.isOffline)
                         }
                     }
                 }
@@ -160,7 +164,7 @@ struct SprinklersScreen: View {
                 titleVisibility: .visible
             ) {
                 Button("Start watering") {
-                    if let zone = zoneToStart {
+                    if let zone = zoneToStart, !WinterLock.isOn(hub) {
                         Task { await hub.call("switch", "turn_on", entity: zone.entityId) }
                     }
                     zoneToStart = nil
@@ -169,9 +173,6 @@ struct SprinklersScreen: View {
             } message: {
                 Text("This opens the valve for real. Only start it if the sprinkler system is in service, not winterized.")
             }
-            Text("Starting a zone opens a real valve, so Jarvis asks first. Don't start zones while the system is winterized.")
-                .font(.footnote)
-                .foregroundStyle(Theme.secondary)
             let extras = Sprinklers.extras(hub)
             if !extras.isEmpty {
                 SectionTitle(text: "Controller")
@@ -208,9 +209,15 @@ struct SprinklersTile: View {
                             .foregroundStyle(zone.state == "on" ? Theme.accent : Theme.secondary.opacity(0.6))
                     }
                 }
-                Text(running.isEmpty ? "All zones off" : "\(running.count) watering")
-                    .font(.headline)
-                    .foregroundStyle(Theme.text)
+                if WinterLock.isOn(hub) && running.isEmpty {
+                    Label("Winterized", systemImage: "snowflake")
+                        .font(.headline)
+                        .foregroundStyle(Theme.accent)
+                } else {
+                    Text(running.isEmpty ? "All zones off" : "\(running.count) watering")
+                        .font(.headline)
+                        .foregroundStyle(Theme.text)
+                }
             }
         }
     }
