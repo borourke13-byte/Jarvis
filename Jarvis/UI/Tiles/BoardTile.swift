@@ -424,7 +424,7 @@ struct FamilyRow: View {
                     .fill(entity.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
                     .frame(width: 9, height: 9)
             }
-            Text(entity.name)
+            Text(isPet ? FamilyList.petName(entity) : entity.name)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
@@ -458,6 +458,13 @@ enum FamilyList {
             if let match = sensors.first(where: { $0.entityId.contains(word) }) { return match }
         }
         return nil
+    }
+
+    /// "Benji Tracker" reads as "Benji".
+    static func petName(_ pet: HubEntity) -> String {
+        let name = pet.name
+        if name.hasSuffix(" Tracker") { return String(name.dropLast(" Tracker".count)) }
+        return name
     }
 
     static func whereabouts(_ entity: HubEntity) -> String {

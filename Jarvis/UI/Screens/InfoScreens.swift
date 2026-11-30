@@ -147,7 +147,7 @@ struct FamilyScreen: View {
             Map {
                 ForEach(located) { entity in
                     let isPet = pets.contains(entity)
-                    Annotation(entity.name, coordinate: CLLocationCoordinate2D(
+                    Annotation(isPet ? FamilyList.petName(entity) : entity.name, coordinate: CLLocationCoordinate2D(
                         latitude: entity["latitude"]?.double ?? 0,
                         longitude: entity["longitude"]?.double ?? 0
                     )) {
@@ -219,7 +219,7 @@ struct PetPanel: View {
                         .font(.title2)
                         .foregroundStyle(Theme.warm)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(pet.name).font(.headline).foregroundStyle(Theme.text)
+                        Text(FamilyList.petName(pet)).font(.headline).foregroundStyle(Theme.text)
                         Text(FamilyList.whereabouts(pet))
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
