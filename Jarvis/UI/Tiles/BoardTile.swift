@@ -42,7 +42,7 @@ struct BoardTile: View {
         case .weather: WeatherTile()
         case .cameras: CamerasTile()
         case .media: MediaTile()
-        case .sprinklers: QuietTile(text: "Not connected yet")
+        case .sprinklers: SprinklersTile()
         case .calendar: CalendarTile()
         case .cars: QuietTile(text: "Not connected yet")
         case .family: FamilyTile()
@@ -182,7 +182,7 @@ struct LightsTile: View {
     @Environment(HubStore.self) private var hub
 
     var body: some View {
-        let lights = hub.list(["light", "switch"])
+        let lights = hub.list(["light", "switch"]).filter { !Sprinklers.isZone(hub)($0) }
         if lights.isEmpty {
             QuietTile(text: "Cync plugs and switches aren't connected to the hub yet")
         } else {

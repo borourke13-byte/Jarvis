@@ -5,7 +5,7 @@ struct LightsScreen: View {
 
     var body: some View {
         let lights = hub.list("light")
-        let switches = hub.list("switch")
+        let switches = hub.list("switch").filter { !Sprinklers.isZone(hub)($0) && hub.platforms[$0.entityId] != "tryfi" }
         NotConnectedNote(
             title: "Cync plugs and switches aren't connected yet",
             detail: "The hub's Cync connector only supports bulbs and light strips, so other ways in are being looked at. Anything the hub can already switch is listed below."
