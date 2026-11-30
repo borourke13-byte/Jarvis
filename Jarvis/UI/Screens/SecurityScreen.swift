@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// Arming is one tap. Disarming always needs the alarm PIN, per Brian's rule.
+struct SecurityScreen: View {
+    @Environment(HubStore.self) private var hub
+
+    var body: some View {
+        let alarms = hub.list("alarm_control_panel")
+        if alarms.isEmpty {
+            NotConnectedNote(
+                title: "The AT&T Connected Life alarm isn't connected yet",
+                detail: "Once the hub can reach it, you'll be able to arm it here with one tap. Disarming will always need your PIN."
+            )
+        }
+        ForEach(alarms) { alarm in
+            AlarmPanel(entity: alarm)
+        }
+    }
+}
+
+struct AlarmPanel: View {
+    @Environment(HubStore.self) private var hub
+    let entity: HubEntity
+    @State private var pin = ""
+
+    private var isArmed: Bool { entity.state.hasPrefix("armed") || entity.state == "triggered" || entity.state == "pending" }
+
+    var body: some View {
+        Panel(padding: 24) {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 16) {
+                    Image(systemName: isArmed ? "lock.shield.fill" : "shield")
+                        .font(.system(size: 56))
+                        .foregroundStyle(isArmed ? Theme.good : Theme.secondary)
+                    VStack(alignment: .leading) {
+                        Text(entity.name).font(.headline).foregroundStyle(Theme.secondary)
+                        Text(AlarmText.state(entity.state)).font(.largeTitle.weight(.semibold)).foregroundStyle(Theme.text)
+                    }
+                    if entity.isOffline { OfflineBadge() }
+                }
+
+                if isArmed {
+                    Text("Enter your PIN to disarm").foregroundStyle(Theme.secondary)
+                    Text(String(repeating: "●", count: pin.count).padding(toLength: max(pin.count, 4), withPad: "○", startingAt: 0))
+                        .font(.title)
+                        .foregroundStyle(Theme.text)
+                        .accessibilityLabel("\(pin.count) digits entered")
+                    Keypad(pin: $pin)
+                    Button {
+                        let code = pin
+                        pin = ""
+                        Task { await hub.call("alarm_control_panel", "alarm_disarm", entity: entity.entityId, data: ["code": .string(code)]) }
+                    } label: {
+                        Text("Disarm")
+                            .font(.headline)
+                            .frame(maxWidth: 320, minHeight: 50)
+                            .background(Theme.alert, in: Capsule())
+                            .foregroundStyle(Theme.ground)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(pin.count < 4)
+                } else {
+                    HStack(spacing: 12) {
+                        armButton("Arm home", service: "alarm_arm_home")
+                        armButton("Arm away", service: "alarm_arm_away")
+                    }
+                }
+            }
+        }
+    }
+
+    private func armButton(_ title: String, service: String) -> some View {
+        Button {
+            Task { await hub.call("alarm_control_panel", service, entity: entity.entityId) }
+        } label: {
+            Text(title)
+                .font(.headline)
+                .frame(minWidth: 150, minHeight: 50)
+                .background(Theme.accent, in: Capsule())
+                .foregroundStyle(Theme.ground)
+        }
+        .buttonStyle(.plain)
+        .disabled(entity.isOffline)
+    }
+}
+
+struct Keypad: View {
+    @Binding var pin: String
+    private let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"]
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 14), count: 3), spacing: 14) {
+            ForEach(keys, id: \.self) { key in
+                if key.isEmpty {
+                    Color.clear.frame(width: 72, height: 72)
+                } else {
+                    Button {
+                        if key == "⌫" {
+                            if !pin.isEmpty { pin.removeLast() }
+                        } else if pin.count < 8 {
+                            pin.append(key)
+                        }
+                    } label: {
+                        Text(key)
+                            .font(.title.weight(.medium))
+                            .frame(width: 72, height: 72)
+                            .background(Theme.raised, in: Circle())
+                            .foregroundStyle(Theme.text)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(key == "⌫" ? "Delete" : key)
+                }
+            }
+        }
+        .frame(maxWidth: 300)
+    }
+}

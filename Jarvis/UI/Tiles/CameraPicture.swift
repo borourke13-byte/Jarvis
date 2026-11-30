@@ -1,0 +1,66 @@
+import SwiftUI
+
+#if os(macOS)
+import AppKit
+typealias PlatformImage = NSImage
+#else
+import UIKit
+typealias PlatformImage = UIImage
+#endif
+
+/// A still picture from a camera, refreshed every so often through the hub.
+struct CameraPicture: View {
+    @Environment(HubStore.self) private var hub
+    let entity: HubEntity
+    var refreshSeconds: Double = 10
+
+    @State private var image: PlatformImage?
+    @State private var fetchedAt: Date?
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Rectangle().fill(Theme.raised)
+            if let image {
+                picture(image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: entity.isOffline ? "video.slash" : "video")
+                    .font(.title)
+                    .foregroundStyle(Theme.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            HStack(spacing: 6) {
+                Text(entity.name)
+                if entity.isOffline { Text("· offline") }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.55), in: Capsule())
+            .foregroundStyle(.white)
+            .padding(8)
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .task(id: entity.entityId) {
+            while !Task.isCancelled {
+                if !entity.isOffline, let data = await hub.cameraPicture(entity.entityId) {
+                    image = PlatformImage(data: data)
+                    fetchedAt = Date()
+                }
+                try? await Task.sleep(nanoseconds: UInt64(refreshSeconds * 1_000_000_000))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("\(entity.name) camera\(entity.isOffline ? ", offline" : "")")
+    }
+
+    private func picture(_ image: PlatformImage) -> Image {
+        #if os(macOS)
+        return Image(nsImage: image)
+        #else
+        return Image(uiImage: image)
+        #endif
+    }
+}

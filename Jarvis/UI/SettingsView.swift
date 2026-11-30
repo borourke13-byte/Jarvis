@@ -1,0 +1,73 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(HubStore.self) private var hub
+    @State private var address = ""
+    @State private var token = ""
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Hub address", text: $address)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    #endif
+                SecureField(hub.settings.hasToken ? "Access token saved. Paste a new one to replace it." : "Paste the access token here", text: $token)
+                Button("Save and connect") {
+                    hub.settings.address = address
+                    if !token.isEmpty { hub.settings.saveToken(token) }
+                    token = ""
+                    hub.connect()
+                }
+                .disabled(address.isEmpty || (token.isEmpty && !hub.settings.hasToken))
+            } header: {
+                Text("Home hub")
+            } footer: {
+                Text("To make an access token: open the hub in Safari, click your name at the bottom left, open the Security tab, and under Long-lived access tokens choose Create token. Name it Jarvis, copy it, and paste it above. The token is kept in this device's Keychain and never leaves it.")
+            }
+
+            Section("Connection") {
+                LabeledContent("Status", value: statusText)
+                if let heard = hub.lastHeardFrom {
+                    LabeledContent("Last heard from the hub", value: heard.relativeText)
+                }
+                LabeledContent("Devices reported", value: "\(hub.entities.count)")
+                if hub.settings.hasToken {
+                    Button("Forget the access token", role: .destructive) {
+                        hub.settings.forgetToken()
+                        hub.connect()
+                    }
+                }
+            }
+
+            #if os(iOS)
+            Section {
+                Toggle("Keep the screen on", isOn: $keepScreenOn)
+            } footer: {
+                Text("For a docked iPad: the board stays on instead of locking.")
+            }
+            #endif
+
+            Section("About") {
+                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(Theme.ground)
+        .navigationTitle("Settings")
+        .onAppear { address = hub.settings.address }
+    }
+
+    private var statusText: String {
+        switch hub.status {
+        case .notSetUp: return "Not set up"
+        case .connecting: return "Connecting…"
+        case .connected: return "Connected"
+        case .failed(let reason): return reason
+        }
+    }
+}

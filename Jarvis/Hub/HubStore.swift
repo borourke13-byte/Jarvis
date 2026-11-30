@@ -1,0 +1,401 @@
+import Foundation
+import Observation
+
+enum HubError: LocalizedError {
+    case notSetUp
+    case badToken
+    case notConnected
+    case unexpected(String)
+    case hub(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notSetUp: return "The hub address or access token hasn't been set up yet."
+        case .badToken: return "The hub didn't accept the access token. Create a new one and paste it in Settings."
+        case .notConnected: return "Not connected to the hub."
+        case .unexpected(let detail): return "The hub sent something unexpected (\(detail))."
+        case .hub(let message): return message
+        }
+    }
+}
+
+/// Holds the live connection to Home Assistant and the current state of
+/// every device it knows about. All screens read from here.
+///
+/// Protocol: https://developers.home-assistant.io/docs/api/websocket
+@Observable
+@MainActor
+final class HubStore {
+    enum Status: Equatable {
+        case notSetUp
+        case connecting
+        case connected
+        case failed(String)
+    }
+
+    private(set) var status: Status = .notSetUp
+    private(set) var entities: [String: HubEntity] = [:]
+    private(set) var userName: String?
+    /// When the hub last told us anything. Shown when the connection drops,
+    /// so the board never passes off old information as current.
+    private(set) var lastHeardFrom: Date?
+    private(set) var upcomingEvents: [CalendarEvent] = []
+    private(set) var forecast: [ForecastDay] = []
+    private(set) var lastReply: String?
+
+    var settings = HubSettings()
+
+    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var nextId = 1
+    @ObservationIgnored private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+    @ObservationIgnored private var reconnectAttempt = 0
+    @ObservationIgnored private var keepAliveTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+
+    init() {
+        if settings.hasToken { connect() }
+    }
+
+    // MARK: Connection
+
+    func connect() {
+        guard let token = settings.token, let url = settings.webSocketURL else {
+            disconnect()
+            status = .notSetUp
+            return
+        }
+        disconnect()
+        generation += 1
+        let gen = generation
+        status = .connecting
+        let task = URLSession.shared.webSocketTask(with: url)
+        task.maximumMessageSize = 64 * 1024 * 1024 // get_states can be large
+        socket = task
+        task.resume()
+        Task { await self.run(task: task, token: token, gen: gen) }
+    }
+
+    func disconnect() {
+        generation += 1
+        keepAliveTask?.cancel()
+        refreshTask?.cancel()
+        socket?.cancel(with: .goingAway, reason: nil)
+        socket = nil
+        failPending(HubError.notConnected)
+    }
+
+    /// Called when the app comes back to the screen.
+    func reconnectIfNeeded() {
+        switch status {
+        case .connected, .connecting: return
+        default: if settings.hasToken { connect() }
+        }
+    }
+
+    private func run(task: URLSessionWebSocketTask, token: String, gen: Int) async {
+        do {
+            let hello = try await receive(task)
+            guard hello["type"]?.string == "auth_required" else {
+                throw HubError.unexpected("no sign-in request")
+            }
+            try await send(task, ["type": "auth", "access_token": .string(token)])
+            let auth = try await receive(task)
+            switch auth["type"]?.string {
+            case "auth_ok": break
+            case "auth_invalid": throw HubError.badToken
+            default: throw HubError.unexpected(auth["type"]?.string ?? "no reply to sign-in")
+            }
+            guard gen == generation else { return }
+            status = .connected
+            reconnectAttempt = 0
+            lastHeardFrom = Date()
+            startKeepAlive(task: task, gen: gen)
+            Task { await self.loadEverything(gen: gen) }
+
+            while true {
+                let message = try await receive(task)
+                guard gen == generation else { return }
+                handle(message)
+            }
+        } catch {
+            guard gen == generation else { return }
+            failPending(error)
+            keepAliveTask?.cancel()
+            socket = nil
+            if let hubError = error as? HubError, case .badToken = hubError {
+                status = .failed(HubError.badToken.localizedDescription)
+                return
+            }
+            status = .failed(Self.describe(error))
+            scheduleReconnect(gen: gen)
+        }
+    }
+
+    private func scheduleReconnect(gen: Int) {
+        reconnectAttempt += 1
+        let delay = min(30.0, pow(2.0, Double(reconnectAttempt)))
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard gen == self.generation else { return }
+            self.connect()
+        }
+    }
+
+    private func startKeepAlive(task: URLSessionWebSocketTask, gen: Int) {
+        keepAliveTask?.cancel()
+        keepAliveTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard !Task.isCancelled, gen == self.generation else { return }
+                task.sendPing { error in
+                    if error != nil { task.cancel(with: .abnormalClosure, reason: nil) }
+                }
+            }
+        }
+    }
+
+    private func loadEverything(gen: Int) async {
+        do {
+            _ = try await request(["type": "subscribe_events", "event_type": "state_changed"])
+            let states = try await request(["type": "get_states"])
+            guard gen == generation else { return }
+            var fresh: [String: HubEntity] = [:]
+            for item in states.array ?? [] {
+                if let entity = HubEntity(json: item) { fresh[entity.entityId] = entity }
+            }
+            entities = fresh
+            if let user = try? await request(["type": "auth/current_user"]) {
+                userName = user["name"]?.string
+            }
+        } catch {
+            return
+        }
+        refreshTask?.cancel()
+        refreshTask = Task {
+            while !Task.isCancelled, gen == self.generation {
+                await self.refreshCalendar()
+                await self.refreshForecast()
+                try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
+            }
+        }
+    }
+
+    private func handle(_ message: JSONValue) {
+        lastHeardFrom = Date()
+        switch message["type"]?.string {
+        case "result":
+            guard let id = message["id"]?.int, let continuation = pending.removeValue(forKey: id) else { return }
+            if message["success"]?.bool == true {
+                continuation.resume(returning: message["result"] ?? .null)
+            } else {
+                let text = message["error"]?["message"]?.string ?? "The hub refused the request."
+                continuation.resume(throwing: HubError.hub(text))
+            }
+        case "event":
+            guard let data = message["event"]?["data"], let id = data["entity_id"]?.string else { return }
+            if let newState = data["new_state"], let entity = HubEntity(json: newState) {
+                entities[id] = entity
+            } else {
+                entities[id] = nil
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: Sending
+
+    @discardableResult
+    func request(_ payload: [String: JSONValue]) async throws -> JSONValue {
+        guard let task = socket, status == .connected else { throw HubError.notConnected }
+        let id = nextId
+        nextId += 1
+        var message = payload
+        message["id"] = .int(id)
+        return try await withCheckedThrowingContinuation { continuation in
+            pending[id] = continuation
+            Task {
+                do {
+                    try await self.send(task, message)
+                } catch {
+                    if let waiting = self.pending.removeValue(forKey: id) {
+                        waiting.resume(throwing: error)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ask the hub to do something, such as turning on a light.
+    func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async {
+        do {
+            try await request([
+                "type": "call_service",
+                "domain": .string(domain),
+                "service": .string(service),
+                "target": ["entity_id": .string(entity)],
+                "service_data": .object(data),
+            ])
+        } catch {
+            lastReply = "That didn't work: \(Self.describe(error))"
+        }
+    }
+
+    /// Send a typed sentence to the hub's conversation agent. Until Claude is
+    /// attached in stage three, this is Home Assistant's own built-in assistant.
+    func ask(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            let result = try await request(["type": "conversation/process", "text": .string(trimmed)])
+            lastReply = result["response"]?["speech"]?["plain"]?["speech"]?.string ?? "Done."
+        } catch {
+            lastReply = Self.describe(error)
+        }
+    }
+
+    // MARK: Calendar and weather
+
+    func refreshCalendar() async {
+        let calendars = list("calendar")
+        guard !calendars.isEmpty else {
+            upcomingEvents = []
+            return
+        }
+        let now = Date()
+        let end = now.addingTimeInterval(14 * 24 * 3600)
+        var events: [CalendarEvent] = []
+        for calendar in calendars {
+            let path = "/api/calendars/\(calendar.entityId)"
+            let query = [
+                URLQueryItem(name: "start", value: HubDate.string(now)),
+                URLQueryItem(name: "end", value: HubDate.string(end)),
+            ]
+            guard let data = try? await restGet(path, query: query),
+                  let list = try? JSONDecoder().decode([JSONValue].self, from: data) else { continue }
+            for (index, item) in list.enumerated() {
+                let startText = item["start"]?["dateTime"]?.string ?? item["start"]?["date"]?.string
+                guard let start = HubDate.parse(startText) else { continue }
+                let endText = item["end"]?["dateTime"]?.string ?? item["end"]?["date"]?.string
+                events.append(CalendarEvent(
+                    id: "\(calendar.entityId)-\(item["uid"]?.string ?? String(index))-\(start.timeIntervalSince1970)",
+                    calendarName: calendar.name,
+                    summary: item["summary"]?.string ?? "Event",
+                    start: start,
+                    end: HubDate.parse(endText),
+                    isAllDay: item["start"]?["date"] != nil,
+                    location: item["location"]?.string
+                ))
+            }
+        }
+        upcomingEvents = events.sorted { $0.start < $1.start }
+    }
+
+    func refreshForecast() async {
+        guard let weather = list("weather").first else {
+            forecast = []
+            return
+        }
+        do {
+            let result = try await request([
+                "type": "call_service",
+                "domain": "weather",
+                "service": "get_forecasts",
+                "target": ["entity_id": .string(weather.entityId)],
+                "service_data": ["type": "daily"],
+                "return_response": true,
+            ])
+            let items = result["response"]?[weather.entityId]?["forecast"]?.array ?? []
+            forecast = items.compactMap { item in
+                guard let date = HubDate.parse(item["datetime"]?.string) else { return nil }
+                return ForecastDay(
+                    date: date,
+                    condition: item["condition"]?.string ?? "",
+                    high: item["temperature"]?.double,
+                    low: item["templow"]?.double,
+                    precipitationChance: item["precipitation_probability"]?.double
+                )
+            }
+        } catch {
+            forecast = []
+        }
+    }
+
+    // MARK: Plain web requests (calendar events, camera pictures)
+
+    func restGet(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        guard let base = settings.baseURL, let token = settings.token,
+              var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
+        else { throw HubError.notSetUp }
+        if !query.isEmpty { parts.queryItems = query }
+        guard let url = parts.url else { throw HubError.notSetUp }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw HubError.hub("The hub answered with code \(http.statusCode).")
+        }
+        return data
+    }
+
+    func cameraPicture(_ entityId: String) async -> Data? {
+        try? await restGet("/api/camera_proxy/\(entityId)")
+    }
+
+    // MARK: Lookups used by the screens
+
+    func list(_ domain: String) -> [HubEntity] {
+        entities.values
+            .filter { $0.domain == domain }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func list(_ domains: [String]) -> [HubEntity] {
+        entities.values
+            .filter { domains.contains($0.domain) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    var hasLoaded: Bool { !entities.isEmpty }
+
+    // MARK: Plumbing
+
+    private func send(_ task: URLSessionWebSocketTask, _ payload: [String: JSONValue]) async throws {
+        let data = try JSONEncoder().encode(JSONValue.object(payload))
+        try await task.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    private func receive(_ task: URLSessionWebSocketTask) async throws -> JSONValue {
+        let message = try await task.receive()
+        let data: Data
+        switch message {
+        case .string(let text): data = Data(text.utf8)
+        case .data(let bytes): data = bytes
+        @unknown default: throw HubError.unexpected("unknown message")
+        }
+        return try JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    private func failPending(_ error: Error) {
+        let waiting = pending
+        pending.removeAll()
+        for continuation in waiting.values { continuation.resume(throwing: error) }
+    }
+
+    static func describe(_ error: Error) -> String {
+        if let hubError = error as? HubError { return hubError.localizedDescription }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut,
+                 NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet:
+                return "Can't reach the hub. It only answers on your home Wi-Fi for now, and the MacBook running it has to be awake."
+            default:
+                break
+            }
+        }
+        return error.localizedDescription
+    }
+}

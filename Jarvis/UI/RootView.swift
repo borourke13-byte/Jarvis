@@ -1,0 +1,101 @@
+import SwiftUI
+
+struct RootView: View {
+    @Environment(HubStore.self) private var hub
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("keepScreenOn") private var keepScreenOn = false
+
+    #if os(macOS)
+    @State private var selection: SidebarItem? = .board
+    #else
+    @State private var path: [Area] = []
+    @State private var showingSettings = false
+    #endif
+
+    var body: some View {
+        content
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { hub.reconnectIfNeeded() }
+                applyKeepScreenOn()
+            }
+            .onChange(of: keepScreenOn) { _, _ in applyKeepScreenOn() }
+            .onAppear(perform: applyKeepScreenOn)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        #if os(macOS)
+        NavigationSplitView {
+            List(selection: $selection) {
+                Label("Board", systemImage: "square.grid.2x2").tag(SidebarItem.board)
+                Section("Home") {
+                    ForEach(Area.allCases) { area in
+                        Label(area.title, systemImage: area.symbol).tag(SidebarItem.area(area))
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 230)
+        } detail: {
+            VStack(spacing: 0) {
+                Group {
+                    switch selection ?? .board {
+                    case .board:
+                        BoardView(open: { selection = .area($0) }, openSettings: nil)
+                    case .area(let area):
+                        AreaScreen(area: area)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                JarvisBar()
+            }
+            .background(Theme.ground)
+        }
+        #else
+        NavigationStack(path: $path) {
+            VStack(spacing: 0) {
+                BoardView(open: { path.append($0) }, openSettings: { showingSettings = true })
+                JarvisBar()
+            }
+            .background(Theme.ground.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: Area.self) { area in
+                VStack(spacing: 0) {
+                    AreaScreen(area: area)
+                    JarvisBar()
+                }
+                .background(Theme.ground.ignoresSafeArea())
+                .navigationTitle(area.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(Theme.ground, for: .navigationBar)
+            }
+        }
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingSettings = false }
+                        }
+                    }
+            }
+            .environment(hub)
+            .preferredColorScheme(.dark)
+        }
+        .onAppear {
+            if hub.status == .notSetUp { showingSettings = true }
+        }
+        #endif
+    }
+
+    private func applyKeepScreenOn() {
+        #if os(iOS)
+        // For the docked iPad: keep the board on screen instead of locking.
+        UIApplication.shared.isIdleTimerDisabled = keepScreenOn && scenePhase == .active
+        #endif
+    }
+}
+
+enum SidebarItem: Hashable {
+    case board
+    case area(Area)
+}
