@@ -104,6 +104,7 @@ enum Sprinklers {
 
 struct SprinklersScreen: View {
     @Environment(HubStore.self) private var hub
+    @State private var zoneToStart: HubEntity?
 
     var body: some View {
         let zones = Sprinklers.zones(hub)
@@ -134,7 +135,11 @@ struct SprinklersScreen: View {
                             if zone.isOffline { OfflineBadge() }
                             Spacer()
                             Button {
-                                Task { await hub.call("switch", zone.state == "on" ? "turn_off" : "turn_on", entity: zone.entityId) }
+                                if zone.state == "on" {
+                                    Task { await hub.call("switch", "turn_off", entity: zone.entityId) }
+                                } else {
+                                    zoneToStart = zone
+                                }
                             } label: {
                                 Text(zone.state == "on" ? "Stop" : "Start")
                                     .font(.subheadline.weight(.semibold))
@@ -149,6 +154,24 @@ struct SprinklersScreen: View {
                     }
                 }
             }
+            .confirmationDialog(
+                "Start \(zoneToStart?.name ?? "this zone")?",
+                isPresented: Binding(get: { zoneToStart != nil }, set: { if !$0 { zoneToStart = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Start watering") {
+                    if let zone = zoneToStart {
+                        Task { await hub.call("switch", "turn_on", entity: zone.entityId) }
+                    }
+                    zoneToStart = nil
+                }
+                Button("Cancel", role: .cancel) { zoneToStart = nil }
+            } message: {
+                Text("This opens the valve for real. Only start it if the sprinkler system is in service, not winterized.")
+            }
+            Text("Starting a zone opens a real valve, so Jarvis asks first. Don't start zones while the system is winterized.")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondary)
             let extras = Sprinklers.extras(hub)
             if !extras.isEmpty {
                 SectionTitle(text: "Controller")
