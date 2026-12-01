@@ -6,6 +6,7 @@ struct RootView: View {
     @AppStorage("keepScreenOn") private var keepScreenOn = false
     @AppStorage("greetingName") private var greetingName = ""
     @AppStorage("speakGreeting") private var speakGreeting = true
+    @AppStorage("sayNameAs") private var sayNameAs = ""
 
     #if os(macOS)
     @State private var selection: SidebarItem? = .board
@@ -34,7 +35,7 @@ struct RootView: View {
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
-        JarvisVoice.shared.greetOnce(Greeting.text(hub: hub, chosenName: greetingName))
+        JarvisVoice.shared.greetOnce(Greeting.spoken(hub: hub, chosenName: greetingName, sayNameAs: sayNameAs))
     }
 
     @ViewBuilder
