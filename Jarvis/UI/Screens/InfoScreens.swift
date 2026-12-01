@@ -91,12 +91,12 @@ struct CamerasScreen: View {
                             CameraLiveView(entity: camera)
                         } else {
                             Button {
-                                if camera.isWebRTCCamera && !camera.isOffline { watching = camera.entityId }
+                                if hub.liveOnlyCameras.contains(camera.entityId) && !camera.isOffline { watching = camera.entityId }
                             } label: {
                                 CameraPicture(entity: camera, refreshSeconds: 10)
                             }
                             .buttonStyle(.plain)
-                            .disabled(!camera.isWebRTCCamera || camera.isOffline)
+                            .disabled(!hub.liveOnlyCameras.contains(camera.entityId) || camera.isOffline)
                         }
                         HStack {
                             Text(camera.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
@@ -110,7 +110,7 @@ struct CamerasScreen: View {
                     }
                 }
             }
-            Text(cameras.contains(where: \.isWebRTCCamera)
+            Text(cameras.contains(where: { hub.liveOnlyCameras.contains($0.entityId) })
                  ? "Tap a camera to watch it live. One at a time, to save the battery cameras' charge."
                  : "Pictures refresh every 10 seconds.")
                 .font(.footnote)

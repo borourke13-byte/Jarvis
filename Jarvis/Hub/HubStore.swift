@@ -46,6 +46,9 @@ final class HubStore {
     /// device it belongs to, from the hub's entity registry.
     private(set) var platforms: [String: String] = [:]
     private(set) var deviceIds: [String: String] = [:]
+    /// Cameras that only give live WebRTC video (no still pictures), from the
+    /// hub's camera/capabilities command.
+    private(set) var liveOnlyCameras: Set<String> = []
 
     var settings = HubSettings()
 
@@ -200,6 +203,18 @@ final class HubStore {
         }
         platforms = platformMap
         deviceIds = deviceMap
+        await loadCameraCapabilities()
+    }
+
+    private func loadCameraCapabilities() async {
+        var live: Set<String> = []
+        for camera in list("camera") {
+            guard let result = try? await request(["type": "camera/capabilities", "entity_id": .string(camera.entityId)]) else { continue }
+            if result["frontend_stream_types"]?.stringArray.contains("web_rtc") == true {
+                live.insert(camera.entityId)
+            }
+        }
+        liveOnlyCameras = live
     }
 
     @ObservationIgnored private var registryReloadPending = false

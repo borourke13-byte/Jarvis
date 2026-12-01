@@ -18,13 +18,6 @@ struct CameraLiveView: View {
     }
 }
 
-extension HubEntity {
-    /// True for cameras that give live video only, with no still pictures.
-    var isWebRTCCamera: Bool {
-        domain == "camera" && self["frontend_stream_type"]?.string == "web_rtc"
-    }
-}
-
 @MainActor
 final class LiveViewCoordinator: NSObject, WKScriptMessageHandler {
     let hub: HubStore
