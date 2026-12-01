@@ -165,3 +165,26 @@ struct BoardGrid: Layout {
         }
     }
 }
+
+/// How many cells a tile covers on the board, so its content can show more
+/// as it grows.
+struct TileSize: Equatable {
+    var width: Int
+    var height: Int
+
+    /// Bigger than one cell in either direction.
+    var isExpanded: Bool { width > 1 || height > 1 }
+    /// Big in both directions.
+    var isLarge: Bool { (width >= 2 && height >= 2) }
+}
+
+private struct TileSizeKey: EnvironmentKey {
+    static let defaultValue = TileSize(width: 1, height: 1)
+}
+
+extension EnvironmentValues {
+    var tileSize: TileSize {
+        get { self[TileSizeKey.self] }
+        set { self[TileSizeKey.self] = newValue }
+    }
+}

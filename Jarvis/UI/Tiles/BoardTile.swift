@@ -183,6 +183,7 @@ enum AlarmText {
 
 struct LightsTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         let lights = Lighting.all(hub)
@@ -194,7 +195,7 @@ struct LightsTile: View {
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
-                    ForEach(lights.prefix(8)) { light in
+                    ForEach(lights.prefix(max(4, size.width * size.height * 4))) { light in
                         LightButton(entity: light)
                     }
                 }
@@ -233,9 +234,72 @@ struct LightButton: View {
 
 struct WeatherTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         if let weather = hub.list("weather").first {
+            if size.height == 1 && size.width >= 2 && !hub.forecast.isEmpty {
+                // Wide but short: today on the left, the days ahead beside it.
+                HStack(alignment: .center, spacing: 18) {
+                    now(weather)
+                    forecast
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    now(weather)
+                    if size.isExpanded && !hub.forecast.isEmpty {
+                        forecast
+                    }
+                }
+            }
+        } else {
+            QuietTile(text: "Weather source not chosen yet")
+        }
+    }
+
+    /// More days as the tile grows: across when wide, down when tall.
+    @ViewBuilder
+    private var forecast: some View {
+        if size.width >= 2 {
+            let count = min(hub.forecast.count, size.height == 1 ? size.width * 2 - 2 : size.width * 2 - 1, 7)
+            HStack(spacing: 0) {
+                ForEach(hub.forecast.prefix(count)) { day in
+                    VStack(spacing: 4) {
+                        Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.secondary)
+                        Image(systemName: WeatherText.symbol(day.condition))
+                            .symbolRenderingMode(.multicolor)
+                        Text(formatTemperature(day.high))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.text)
+                        Text(formatTemperature(day.low))
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        } else {
+            VStack(spacing: 8) {
+                ForEach(hub.forecast.prefix(size.height * 3 - 2)) { day in
+                    HStack {
+                        Text(day.date.formatted(.dateTime.weekday(.abbreviated)))
+                            .foregroundStyle(Theme.secondary)
+                            .frame(width: 40, alignment: .leading)
+                        Image(systemName: WeatherText.symbol(day.condition))
+                            .symbolRenderingMode(.multicolor)
+                        Spacer()
+                        Text("\(formatTemperature(day.low)) / \(formatTemperature(day.high))")
+                            .foregroundStyle(Theme.text)
+                    }
+                    .font(.subheadline)
+                }
+            }
+        }
+    }
+
+    private func now(_ weather: HubEntity) -> some View {
             HStack(spacing: 14) {
                 Image(systemName: WeatherText.symbol(weather.state))
                     .symbolRenderingMode(.multicolor)
@@ -249,9 +313,6 @@ struct WeatherTile: View {
                         .foregroundStyle(Theme.secondary)
                 }
             }
-        } else {
-            QuietTile(text: "Weather source not chosen yet")
-        }
     }
 }
 
@@ -356,36 +417,178 @@ enum MediaText {
 
 // MARK: Calendar
 
+/// Today when small, the week ahead when wider or taller, the month when big.
 struct CalendarTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
-        if let next = hub.upcomingEvents.first(where: { ($0.end ?? $0.start) > Date() }) {
-            HStack(alignment: .top, spacing: 14) {
-                VStack(spacing: 0) {
-                    Text(next.start.formatted(.dateTime.weekday(.abbreviated)).uppercased())
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Theme.alert)
-                    Text(next.start.formatted(.dateTime.day()))
-                        .font(.system(size: 28, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.text)
-                }
-                .frame(width: 54)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(next.summary)
-                        .font(.headline)
+        if hub.list("calendar").isEmpty {
+            QuietTile(text: hub.hasLoaded ? "No calendars found" : "Waiting for the hub")
+        } else if size.isLarge {
+            CalendarMonth(events: hub.upcomingEvents, showTitles: size.width >= 3 || size.height >= 3)
+        } else if size.isExpanded {
+            CalendarWeek(events: hub.upcomingEvents)
+        } else {
+            CalendarToday(events: hub.upcomingEvents)
+        }
+    }
+}
+
+private func eventTime(_ event: CalendarEvent) -> String {
+    event.isAllDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened)
+}
+
+struct CalendarToday: View {
+    let events: [CalendarEvent]
+
+    var body: some View {
+        let now = Date()
+        let today = events.filter { Calendar.current.isDateInToday($0.start) && ($0.end ?? $0.start) > now }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Today")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Theme.alert)
+            if today.isEmpty {
+                Text("Nothing else today")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                if let next = events.first(where: { $0.start > now }) {
+                    Text("Next: \(next.summary), \(next.start.formatted(.dateTime.weekday(.wide))) \(eventTime(next))")
+                        .font(.subheadline)
                         .foregroundStyle(Theme.text)
                         .lineLimit(2)
-                    Text(next.isAllDay ? "All day" : next.start.formatted(date: .omitted, time: .shortened))
-                        .font(.subheadline)
+                }
+            } else {
+                ForEach(today.prefix(3)) { event in
+                    EventLine(event: event)
+                }
+                if today.count > 3 {
+                    Text("and \(today.count - 3) more")
+                        .font(.caption)
                         .foregroundStyle(Theme.secondary)
                 }
             }
-        } else if hub.list("calendar").isEmpty {
-            QuietTile(text: hub.hasLoaded ? "No calendars found" : "Waiting for the hub")
-        } else {
-            QuietTile(text: "Nothing in the next two weeks")
         }
+    }
+}
+
+struct EventLine: View {
+    let event: CalendarEvent
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(eventTime(event))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 62, alignment: .leading)
+            Text(event.summary)
+                .font(.subheadline)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+        }
+    }
+}
+
+/// The next seven days, one line per event, grouped by day.
+struct CalendarWeek: View {
+    let events: [CalendarEvent]
+
+    var body: some View {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: Date())
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let now = Date()
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(days, id: \.self) { day in
+                let items = events.filter { calendar.isDate($0.start, inSameDayAs: day) && ($0.end ?? $0.start) > now }
+                if !items.isEmpty {
+                    Text(calendar.isDateInToday(day) ? "Today" : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(calendar.isDateInToday(day) ? Theme.alert : Theme.secondary)
+                        .padding(.top, 2)
+                    ForEach(items) { event in EventLine(event: event) }
+                }
+            }
+            if !days.contains(where: { day in events.contains { calendar.isDate($0.start, inSameDayAs: day) && ($0.end ?? $0.start) > now } }) {
+                Text("Nothing in the next seven days")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+}
+
+/// This month as a grid, with today marked and each day's events.
+struct CalendarMonth: View {
+    let events: [CalendarEvent]
+    /// Room for event names; otherwise each day shows dots.
+    let showTitles: Bool
+
+    var body: some View {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today
+        let dayCount = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 30
+        let leading = (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
+        let cells: [Date?] = Array(repeating: nil, count: leading)
+            + (0..<dayCount).map { calendar.date(byAdding: .day, value: $0, to: monthStart) }
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        let ordered = Array(symbols[(calendar.firstWeekday - 1)...] + symbols[..<(calendar.firstWeekday - 1)])
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(monthStart.formatted(.dateTime.month(.wide).year()))
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Theme.secondary)
+            LazyVGrid(columns: columns, spacing: 3) {
+                ForEach(Array(ordered.enumerated()), id: \.offset) { _, symbol in
+                    Text(symbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Theme.secondary.opacity(0.7))
+                }
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
+                    if let day {
+                        dayCell(day, isToday: calendar.isDate(day, inSameDayAs: today),
+                                isPast: day < today,
+                                items: events.filter { calendar.isDate($0.start, inSameDayAs: day) })
+                    } else {
+                        Color.clear.frame(height: 1)
+                    }
+                }
+            }
+        }
+    }
+
+    private func dayCell(_ day: Date, isToday: Bool, isPast: Bool, items: [CalendarEvent]) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(day.formatted(.dateTime.day()))
+                .font(.caption.weight(isToday ? .bold : .regular))
+                .foregroundStyle(isToday ? Theme.ground : (isPast ? Theme.secondary.opacity(0.5) : Theme.text))
+                .padding(.horizontal, 4)
+                .background(isToday ? Theme.alert : .clear, in: Capsule())
+            if showTitles {
+                ForEach(items.prefix(2)) { event in
+                    Text(event.summary)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Theme.accent)
+                        .lineLimit(1)
+                }
+                if items.count > 2 {
+                    Text("+\(items.count - 2)")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.secondary)
+                }
+            } else if !items.isEmpty {
+                HStack(spacing: 2) {
+                    ForEach(0..<min(items.count, 3), id: \.self) { _ in
+                        Circle().fill(Theme.accent).frame(width: 4, height: 4)
+                    }
+                }
+                .padding(.leading, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .opacity(isPast ? 0.7 : 1)
     }
 }
 

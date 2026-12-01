@@ -364,8 +364,9 @@ final class HubStore {
             upcomingEvents = []
             return
         }
-        let now = Date()
-        let end = now.addingTimeInterval(14 * 24 * 3600)
+        // From the start of today, six weeks ahead: enough for a month view.
+        let now = Calendar.current.startOfDay(for: Date())
+        let end = Calendar.current.date(byAdding: .day, value: 42, to: now) ?? now.addingTimeInterval(42 * 24 * 3600)
         var events: [CalendarEvent] = []
         for calendar in calendars {
             let path = "/api/calendars/\(calendar.entityId)"

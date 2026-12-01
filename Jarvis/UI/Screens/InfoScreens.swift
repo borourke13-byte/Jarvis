@@ -125,11 +125,11 @@ struct CalendarScreen: View {
     @Environment(HubStore.self) private var hub
 
     var body: some View {
-        let days = Dictionary(grouping: hub.upcomingEvents) { Calendar.current.startOfDay(for: $0.start) }
+        let days = Dictionary(grouping: hub.upcomingEvents.filter { ($0.end ?? $0.start) > Date() }) { Calendar.current.startOfDay(for: $0.start) }
         if hub.list("calendar").isEmpty {
             WaitingNote(empty: "No calendars found in the hub.")
         } else if days.isEmpty {
-            Panel { Text("Nothing in the next two weeks.").foregroundStyle(Theme.secondary) }
+            Panel { Text("Nothing in the next six weeks.").foregroundStyle(Theme.secondary) }
         }
         ForEach(days.keys.sorted(), id: \.self) { day in
             SectionTitle(text: day.formatted(.dateTime.weekday(.wide).month(.wide).day()))

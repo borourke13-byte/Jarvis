@@ -38,6 +38,7 @@ struct BoardView: View {
                     BoardGrid(columns: columns, cellHeight: Self.cellHeight, spacing: Theme.gap) {
                         ForEach(arrangement.visible) { tile in
                             tileView(tile, columns: columns, step: CGSize(width: cellWidth + Theme.gap, height: Self.cellHeight + Theme.gap))
+                                .environment(\.tileSize, TileSize(width: min(tile.width, columns), height: tile.height))
                                 .tileSpan(width: tile.width, height: tile.height)
                         }
                     }
