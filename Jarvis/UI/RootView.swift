@@ -29,7 +29,9 @@ struct RootView: View {
     /// Says the greeting when the app opens. Waits briefly for the hub so the
     /// name is known when no name is set on this device.
     private func greet() async {
-        guard speakGreeting else { return }
+        // Launched with "-JarvisQuiet YES" (as after an automatic rebuild):
+        // open without speaking.
+        guard speakGreeting, !UserDefaults.standard.bool(forKey: "JarvisQuiet") else { return }
         if greetingName.trimmingCharacters(in: .whitespaces).isEmpty {
             for _ in 0..<10 where hub.userName == nil {
                 try? await Task.sleep(nanoseconds: 300_000_000)
