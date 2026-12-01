@@ -40,7 +40,7 @@ struct SettingsView: View {
             } header: {
                 Text("Greeting")
             } footer: {
-                Text("The name Jarvis greets you by on this device. Left blank, it uses the first word of the name on your hub account\(hub.userName.map { " (\"\($0)\")" } ?? ""). The voice is a stand-in, the best British voice on this device, until Jarvis's own voice is made.")
+                Text("The name Jarvis greets you by on this device. Left blank, a Mac uses the first name on its user account, and an iPhone or iPad uses the first word of the name on your hub account\(hub.userName.map { " (\"\($0)\")" } ?? ""). The voice is a stand-in, the best British voice on this device, until Jarvis's own voice is made.")
             }
 
             Section("Connection") {

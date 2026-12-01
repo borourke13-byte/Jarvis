@@ -9,6 +9,12 @@ enum Greeting {
         let part = hour < 12 ? "Good morning" : (hour < 17 ? "Good afternoon" : "Good evening")
         let chosen = chosenName.trimmingCharacters(in: .whitespaces)
         if !chosen.isEmpty { return "\(part), \(chosen)" }
+        #if os(macOS)
+        // The name on this Mac's user account, which is the person's own name.
+        if let name = NSFullUserName().split(separator: " ").first, !name.isEmpty {
+            return "\(part), \(name)"
+        }
+        #endif
         if let name = hub.userName?.split(separator: " ").first {
             return "\(part), \(name)"
         }
