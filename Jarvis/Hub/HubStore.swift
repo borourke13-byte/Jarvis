@@ -241,6 +241,12 @@ final class HubStore {
         }
         lines.append("person entities: " + list("person").map { "\($0.entityId) (\($0.name)) state=\($0.state)" }.joined(separator: "; "))
         try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("tracker-check.txt"), atomically: true, encoding: .utf8)
+        // Every entity with its connector, name and the names of its details
+        // (no values), to see what newly connected things offer.
+        let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
+            "\(entity.entityId) | platform=\(platforms[entity.entityId] ?? "?") | name=\(entity.name) | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
+        }
+        try? all.joined(separator: "\n").write(to: folder.appendingPathComponent("entity-check.txt"), atomically: true, encoding: .utf8)
     }
 
     private func loadCameraCapabilities() async {
