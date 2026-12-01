@@ -6,6 +6,8 @@ struct BoardTile: View {
     @Environment(HubStore.self) private var hub
     let area: Area
     let open: (Area) -> Void
+    /// While the board is being arranged, taps don't open the area.
+    var editing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -25,10 +27,11 @@ struct BoardTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
-        .onTapGesture { open(area) }
+        .onTapGesture { if !editing { open(area) } }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open \(area.title)") { open(area) }
     }
@@ -182,7 +185,7 @@ struct LightsTile: View {
     @Environment(HubStore.self) private var hub
 
     var body: some View {
-        let lights = hub.list(["light", "switch"]).filter { !Sprinklers.isZone(hub)($0) }
+        let lights = Lighting.all(hub)
         if lights.isEmpty {
             QuietTile(text: "Cync plugs and switches aren't connected to the hub yet")
         } else {

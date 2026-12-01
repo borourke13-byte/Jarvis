@@ -46,6 +46,11 @@ final class HubStore {
     /// device it belongs to, from the hub's entity registry.
     private(set) var platforms: [String: String] = [:]
     private(set) var deviceIds: [String: String] = [:]
+    /// "config" or "diagnostic" for settings and status readouts that belong
+    /// to a device rather than being a device of their own.
+    private(set) var entityCategories: [String: String] = [:]
+    /// Entities hidden or turned off in the hub's own settings.
+    private(set) var hiddenEntities: Set<String> = []
     /// Cameras that only give live WebRTC video (no still pictures), from the
     /// hub's camera/capabilities command.
     private(set) var liveOnlyCameras: Set<String> = []
@@ -196,13 +201,19 @@ final class HubStore {
         guard let registry = try? await request(["type": "config/entity_registry/list"]) else { return }
         var platformMap: [String: String] = [:]
         var deviceMap: [String: String] = [:]
+        var categoryMap: [String: String] = [:]
+        var hidden: Set<String> = []
         for item in registry.array ?? [] {
             guard let id = item["entity_id"]?.string else { continue }
             if let platform = item["platform"]?.string { platformMap[id] = platform }
             if let device = item["device_id"]?.string { deviceMap[id] = device }
+            if let category = item["entity_category"]?.string { categoryMap[id] = category }
+            if item["hidden_by"]?.string != nil || item["disabled_by"]?.string != nil { hidden.insert(id) }
         }
         platforms = platformMap
         deviceIds = deviceMap
+        entityCategories = categoryMap
+        hiddenEntities = hidden
         await loadCameraCapabilities()
     }
 

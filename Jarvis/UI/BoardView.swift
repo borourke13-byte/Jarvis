@@ -1,33 +1,106 @@
 import SwiftUI
 
-/// The glance board: every area of the house on one screen.
+/// The glance board: every area of the house on one screen. Edit mode lets
+/// Brian drag tiles around, resize them and hide the ones he doesn't want.
 struct BoardView: View {
     @Environment(HubStore.self) private var hub
     let open: (Area) -> Void
     let openSettings: (() -> Void)?
 
+    @State private var arrangement = BoardArrangement.shared
+    @State private var editing = false
+    @State private var dropTarget: String?
+
+    static let cellHeight: CGFloat = 180
+
     var body: some View {
         GeometryReader { geometry in
             let columns = geometry.size.width > 900 ? 4 : 2
+            let cellWidth = (geometry.size.width - 40 - CGFloat(columns - 1) * Theme.gap) / CGFloat(columns)
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.gap) {
                     header
                     ConnectionBanner(openSettings: openSettings)
-                    Grid(horizontalSpacing: Theme.gap, verticalSpacing: Theme.gap) {
-                        ForEach(Array(rows(columns: columns).enumerated()), id: \.offset) { _, row in
-                            GridRow {
-                                ForEach(row) { area in
-                                    BoardTile(area: area, open: open)
-                                        .gridCellColumns(area.span)
-                                }
-                            }
+                    if editing {
+                        Text("Drag a tile to move it. Drag the corner handle, or use the size menu, to resize. The minus button hides a tile. This layout is saved on this device only.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    BoardGrid(columns: columns, cellHeight: Self.cellHeight, spacing: Theme.gap) {
+                        ForEach(arrangement.visible) { tile in
+                            tileView(tile, columns: columns, step: CGSize(width: cellWidth + Theme.gap, height: Self.cellHeight + Theme.gap))
+                                .tileSpan(width: tile.width, height: tile.height)
                         }
                     }
+                    .animation(.snappy, value: arrangement.visible)
+                    if editing { hiddenTiles }
                 }
                 .padding(20)
             }
         }
         .background(Theme.ground)
+    }
+
+    @ViewBuilder
+    private func tileView(_ tile: TileConfig, columns: Int, step: CGSize) -> some View {
+        let area = tile.area ?? .more
+        if editing {
+            BoardTile(area: area, open: open, editing: true)
+                .allowsHitTesting(false)
+                .overlay {
+                    TileEditor(tile: tile, columns: columns, step: step, targeted: dropTarget == tile.id)
+                }
+                .draggable(tile.id) {
+                    Label(area.title, systemImage: area.symbol)
+                        .font(.headline)
+                        .padding(14)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.text)
+                }
+                .dropDestination(for: String.self) { names, _ in
+                    guard let name = names.first else { return false }
+                    arrangement.move(name, onto: tile.id)
+                    dropTarget = nil
+                    return true
+                } isTargeted: { over in
+                    if over { dropTarget = tile.id } else if dropTarget == tile.id { dropTarget = nil }
+                }
+        } else {
+            BoardTile(area: area, open: open)
+        }
+    }
+
+    @ViewBuilder
+    private var hiddenTiles: some View {
+        let hidden = arrangement.hiddenTiles
+        SectionTitle(text: "Hidden tiles")
+        if hidden.isEmpty {
+            Text("None. Use a tile's minus button to hide it.")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 10)], spacing: 10) {
+                ForEach(hidden) { tile in
+                    if let area = tile.area {
+                        Button {
+                            withAnimation(.snappy) { arrangement.setHidden(tile.id, false) }
+                        } label: {
+                            Label("Show \(area.title)", systemImage: "plus.circle.fill")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .foregroundStyle(Theme.text)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        Button("Put every tile back the way it started") {
+            withAnimation(.snappy) { arrangement.reset() }
+        }
+        .buttonStyle(.bordered)
+        .padding(.top, 6)
     }
 
     private var header: some View {
@@ -41,6 +114,18 @@ struct BoardView: View {
                     .foregroundStyle(Theme.secondary)
             }
             Spacer()
+            Button {
+                withAnimation(.snappy) { editing.toggle() }
+                dropTarget = nil
+            } label: {
+                Label(editing ? "Done" : "Edit board", systemImage: editing ? "checkmark" : "square.grid.2x2")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .background(editing ? Theme.accent : Theme.raised, in: Capsule())
+                    .foregroundStyle(editing ? Theme.ground : Theme.text)
+            }
+            .buttonStyle(.plain)
             settingsButton
         }
     }
@@ -70,26 +155,6 @@ struct BoardView: View {
             return "\(part), \(name)"
         }
         return part
-    }
-
-    /// Packs the tiles into rows, keeping the board's order. Double-width
-    /// tiles take two columns.
-    private func rows(columns: Int) -> [[Area]] {
-        var rows: [[Area]] = []
-        var current: [Area] = []
-        var used = 0
-        for area in Area.allCases {
-            let span = min(area.span, columns)
-            if used + span > columns {
-                rows.append(current)
-                current = []
-                used = 0
-            }
-            current.append(area)
-            used += span
-        }
-        if !current.isEmpty { rows.append(current) }
-        return rows
     }
 }
 
@@ -125,5 +190,108 @@ struct ConnectionBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(color.opacity(0.14), in: Capsule())
+    }
+}
+
+/// The controls laid over a tile while the board is being arranged: a hide
+/// button, a size menu and a corner handle to drag to a new size.
+struct TileEditor: View {
+    let tile: TileConfig
+    let columns: Int
+    /// How far a cell plus its gap is, to turn a drag into whole cells.
+    let step: CGSize
+    let targeted: Bool
+
+    @State private var startSize: (width: Int, height: Int)?
+
+    private var arrangement: BoardArrangement { BoardArrangement.shared }
+    private var widest: Int { min(BoardArrangement.maxWidth, columns) }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+        ZStack {
+            shape.fill(Color.black.opacity(targeted ? 0.25 : 0.12))
+            shape.strokeBorder(targeted ? Theme.warm : Theme.accent,
+                               style: StrokeStyle(lineWidth: targeted ? 3 : 2, dash: targeted ? [] : [8, 6]))
+        }
+        .contentShape(shape)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                withAnimation(.snappy) { arrangement.setHidden(tile.id, true) }
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.system(size: 24))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Theme.alert)
+            }
+            .buttonStyle(.plain)
+            .padding(8)
+            .accessibilityLabel("Hide \(tile.area?.title ?? "tile")")
+        }
+        .overlay(alignment: .bottomLeading) {
+            Menu {
+                Section("Width") {
+                    ForEach(1...widest, id: \.self) { width in
+                        Button(widthName(width)) { resize(width: width) }
+                    }
+                }
+                Section("Height") {
+                    ForEach(1...BoardArrangement.maxHeight, id: \.self) { height in
+                        Button(heightName(height)) { resize(height: height) }
+                    }
+                }
+            } label: {
+                Label("\(min(tile.width, columns)) × \(tile.height)", systemImage: "arrow.up.left.and.arrow.down.right")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Theme.raised, in: Capsule())
+                    .foregroundStyle(Theme.text)
+            }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .fixedSize()
+            .padding(10)
+            .accessibilityLabel("Tile size")
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "arrow.down.right")
+                .font(.system(size: 13, weight: .bold))
+                .frame(width: 30, height: 30)
+                .background(Theme.accent, in: Circle())
+                .foregroundStyle(Theme.ground)
+                .padding(8)
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { drag in
+                            let start = startSize ?? (tile.width, tile.height)
+                            if startSize == nil { startSize = start }
+                            let width = start.width + Int((drag.translation.width / step.width).rounded())
+                            let height = start.height + Int((drag.translation.height / step.height).rounded())
+                            let newWidth = min(max(width, 1), widest)
+                            let newHeight = min(max(height, 1), BoardArrangement.maxHeight)
+                            if newWidth != tile.width || newHeight != tile.height {
+                                resize(width: newWidth, height: newHeight)
+                            }
+                        }
+                        .onEnded { _ in startSize = nil }
+                )
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func resize(width: Int? = nil, height: Int? = nil) {
+        withAnimation(.snappy) { arrangement.resize(tile.id, width: width, height: height) }
+    }
+
+    private func widthName(_ width: Int) -> String {
+        let name = width == widest ? "Full row" : ["Narrow", "Wide", "Extra wide"][min(width, 3) - 1]
+        return (width == min(tile.width, columns) ? "✓ " : "") + name
+    }
+
+    private func heightName(_ height: Int) -> String {
+        let name = ["Normal", "Tall", "Extra tall"][height - 1]
+        return (height == tile.height ? "✓ " : "") + name
     }
 }
