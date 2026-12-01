@@ -24,10 +24,13 @@ struct BoardTile: View {
                     .foregroundStyle(Theme.secondary.opacity(0.6))
             }
             tileContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
         }
         .padding(18)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Exactly the space the board gives it: content that doesn't fit is
+        // cut off rather than pushing into the next row.
+        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
@@ -490,29 +493,60 @@ struct EventLine: View {
     }
 }
 
-/// The next seven days, one line per event, grouped by day.
+/// The next seven days, one line per event, grouped by day. Shows as many
+/// lines as the tile has room for, then says how many more there are.
 struct CalendarWeek: View {
+    @Environment(\.tileSize) private var size
     let events: [CalendarEvent]
+
+    private enum Line: Identifiable {
+        case day(Date)
+        case event(CalendarEvent)
+        var id: String {
+            switch self {
+            case .day(let date): return "day-\(date.timeIntervalSince1970)"
+            case .event(let event): return event.id
+            }
+        }
+    }
 
     var body: some View {
         let calendar = Calendar.current
         let start = calendar.startOfDay(for: Date())
-        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
         let now = Date()
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(days, id: \.self) { day in
-                let items = events.filter { calendar.isDate($0.start, inSameDayAs: day) && ($0.end ?? $0.start) > now }
-                if !items.isEmpty {
+        var lines: [Line] = []
+        for offset in 0..<7 {
+            guard let day = calendar.date(byAdding: .day, value: offset, to: start) else { continue }
+            let items = events.filter { calendar.isDate($0.start, inSameDayAs: day) && ($0.end ?? $0.start) > now }
+            if !items.isEmpty {
+                lines.append(.day(day))
+                lines += items.map { .event($0) }
+            }
+        }
+        // About six lines fit in one row of the board, eight more per extra row.
+        let room = max(3, 6 + (size.height - 1) * 8)
+        let fits = lines.count <= room ? lines : Array(lines.prefix(room - 1))
+        let hidden = lines.count - fits.count
+        let hiddenEvents = lines.suffix(hidden).filter { if case .event = $0 { return true } else { return false } }.count
+        return VStack(alignment: .leading, spacing: 4) {
+            if lines.isEmpty {
+                Text("Nothing in the next seven days")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+            }
+            ForEach(fits) { line in
+                switch line {
+                case .day(let day):
                     Text(calendar.isDateInToday(day) ? "Today" : day.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(calendar.isDateInToday(day) ? Theme.alert : Theme.secondary)
-                        .padding(.top, 2)
-                    ForEach(items) { event in EventLine(event: event) }
+                case .event(let event):
+                    EventLine(event: event)
                 }
             }
-            if !days.contains(where: { day in events.contains { calendar.isDate($0.start, inSameDayAs: day) && ($0.end ?? $0.start) > now } }) {
-                Text("Nothing in the next seven days")
-                    .font(.subheadline)
+            if hiddenEvents > 0 {
+                Text("and \(hiddenEvents) more this week")
+                    .font(.caption)
                     .foregroundStyle(Theme.secondary)
             }
         }
