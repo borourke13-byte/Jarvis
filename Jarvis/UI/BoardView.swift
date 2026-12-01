@@ -13,6 +13,7 @@ struct BoardView: View {
     @State private var dragging: String?
     @State private var dragOffset: CGSize = .zero
     @State private var tileFrames: [String: CGRect] = [:]
+    @AppStorage("greetingName") private var greetingName = ""
 
     static let cellHeight: CGFloat = 180
     #if os(iOS)
@@ -200,6 +201,8 @@ struct BoardView: View {
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: Date())
         let part = hour < 12 ? "Good morning" : (hour < 17 ? "Good afternoon" : "Good evening")
+        let chosen = greetingName.trimmingCharacters(in: .whitespaces)
+        if !chosen.isEmpty { return "\(part), \(chosen)" }
         if let name = hub.userName?.split(separator: " ").first {
             return "\(part), \(name)"
         }

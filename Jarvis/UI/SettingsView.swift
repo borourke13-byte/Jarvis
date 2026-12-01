@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var address = ""
     @State private var token = ""
     @AppStorage("keepScreenOn") private var keepScreenOn = false
+    @AppStorage("greetingName") private var greetingName = ""
 
     var body: some View {
         Form {
@@ -27,6 +28,14 @@ struct SettingsView: View {
                 Text("Home hub")
             } footer: {
                 Text("To make an access token: open the hub in Safari, click your name at the bottom left, open the Security tab, and under Long-lived access tokens choose Create token. Name it Jarvis, copy it, and paste it above. The token is kept in this device's Keychain and never leaves it.")
+            }
+
+            Section {
+                TextField("Your first name", text: $greetingName)
+            } header: {
+                Text("Greeting")
+            } footer: {
+                Text("The name Jarvis greets you by on this device. Left blank, it uses the name on your hub account\(hub.userName.map { " (\"\($0)\")" } ?? "").")
             }
 
             Section("Connection") {
