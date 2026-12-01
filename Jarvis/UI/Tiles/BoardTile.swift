@@ -50,7 +50,7 @@ struct BoardTile: View {
         case .media: MediaTile()
         case .sprinklers: SprinklersTile()
         case .calendar: CalendarTile()
-        case .cars: QuietTile(text: "Not connected yet")
+        case .cars: CarsTile()
         case .family: FamilyTile()
         case .news: QuietTile(text: "News source not chosen yet")
         case .more: QuietTile(text: "Decided later")

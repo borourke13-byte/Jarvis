@@ -33,11 +33,7 @@ struct AreaScreen: View {
         case .media: MediaScreen()
         case .sprinklers: SprinklersScreen()
         case .calendar: CalendarScreen()
-        case .cars:
-            NotConnectedNote(
-                title: "The Ram and the Mercedes aren't connected yet",
-                detail: "They can be added once Ram Connect and Mercedes me connect are active. Lock and unlock will be plain buttons, as you decided."
-            )
+        case .cars: CarsScreen()
         case .family: FamilyScreen()
         case .news:
             NotConnectedNote(
