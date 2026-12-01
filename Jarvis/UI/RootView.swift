@@ -4,6 +4,8 @@ struct RootView: View {
     @Environment(HubStore.self) private var hub
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("keepScreenOn") private var keepScreenOn = false
+    @AppStorage("greetingName") private var greetingName = ""
+    @AppStorage("speakGreeting") private var speakGreeting = true
 
     #if os(macOS)
     @State private var selection: SidebarItem? = .board
@@ -20,6 +22,19 @@ struct RootView: View {
             }
             .onChange(of: keepScreenOn) { _, _ in applyKeepScreenOn() }
             .onAppear(perform: applyKeepScreenOn)
+            .task { await greet() }
+    }
+
+    /// Says the greeting when the app opens. Waits briefly for the hub so the
+    /// name is known when no name is set on this device.
+    private func greet() async {
+        guard speakGreeting else { return }
+        if greetingName.trimmingCharacters(in: .whitespaces).isEmpty {
+            for _ in 0..<10 where hub.userName == nil {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+        JarvisVoice.shared.greetOnce(Greeting.text(hub: hub, chosenName: greetingName))
     }
 
     @ViewBuilder

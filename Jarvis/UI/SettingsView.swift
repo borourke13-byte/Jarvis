@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var token = ""
     @AppStorage("keepScreenOn") private var keepScreenOn = false
     @AppStorage("greetingName") private var greetingName = ""
+    @AppStorage("speakGreeting") private var speakGreeting = true
 
     var body: some View {
         Form {
@@ -32,10 +33,14 @@ struct SettingsView: View {
 
             Section {
                 TextField("Your first name", text: $greetingName)
+                Toggle("Say the greeting when Jarvis opens", isOn: $speakGreeting)
+                Button("Hear it now") {
+                    JarvisVoice.shared.say(Greeting.text(hub: hub, chosenName: greetingName) + ".")
+                }
             } header: {
                 Text("Greeting")
             } footer: {
-                Text("The name Jarvis greets you by on this device. Left blank, it uses the name on your hub account\(hub.userName.map { " (\"\($0)\")" } ?? "").")
+                Text("The name Jarvis greets you by on this device. Left blank, it uses the first word of the name on your hub account\(hub.userName.map { " (\"\($0)\")" } ?? ""). The voice is a stand-in, the best British voice on this device, until Jarvis's own voice is made.")
             }
 
             Section("Connection") {

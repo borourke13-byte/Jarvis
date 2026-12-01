@@ -70,7 +70,27 @@ struct BoardView: View {
                 .scaleEffect(dragging == tile.id ? 1.03 : 1)
                 .opacity(dragging == tile.id ? 0.85 : 1)
                 .offset(dragging == tile.id ? dragOffset : .zero)
+                #if os(iOS)
+                // The system's press-and-hold drag: swipes still scroll the
+                // board, and it scrolls by itself near the edges.
+                .draggable(tile.id) {
+                    Label(tile.area?.title ?? "", systemImage: tile.area?.symbol ?? "square")
+                        .font(.headline)
+                        .padding(14)
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .foregroundStyle(Theme.text)
+                }
+                .dropDestination(for: String.self) { names, _ in
+                    guard let name = names.first else { return false }
+                    withAnimation(.snappy) { arrangement.move(name, onto: tile.id) }
+                    dropTarget = nil
+                    return true
+                } isTargeted: { over in
+                    if over { dropTarget = tile.id } else if dropTarget == tile.id { dropTarget = nil }
+                }
+                #else
                 .gesture(moveGesture(for: tile))
+                #endif
                 .zIndex(dragging == tile.id ? 1 : 0)
         } else {
             BoardTile(area: area, open: open)
@@ -93,25 +113,7 @@ struct BoardView: View {
         dropTarget = nil
     }
 
-    #if os(iOS)
-    /// On a touch screen, press and hold to pick a tile up, like the home
-    /// screen, so an ordinary swipe still scrolls the board.
-    private func moveGesture(for tile: TileConfig) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.35)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("board")))
-            .onChanged { value in
-                switch value {
-                case .second(true, let drag?):
-                    dragMoved(tile, drag)
-                case .second(true, nil):
-                    withAnimation(.snappy) { dragging = tile.id }
-                default:
-                    break
-                }
-            }
-            .onEnded { _ in dragEnded(tile) }
-    }
-    #else
+    #if os(macOS)
     /// On the Mac, click and drag.
     private func moveGesture(for tile: TileConfig) -> some Gesture {
         DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
@@ -199,14 +201,7 @@ struct BoardView: View {
     }
 
     private var greeting: String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        let part = hour < 12 ? "Good morning" : (hour < 17 ? "Good afternoon" : "Good evening")
-        let chosen = greetingName.trimmingCharacters(in: .whitespaces)
-        if !chosen.isEmpty { return "\(part), \(chosen)" }
-        if let name = hub.userName?.split(separator: " ").first {
-            return "\(part), \(name)"
-        }
-        return part
+        Greeting.text(hub: hub, chosenName: greetingName)
     }
 }
 
