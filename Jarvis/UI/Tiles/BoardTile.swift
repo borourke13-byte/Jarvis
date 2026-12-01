@@ -665,7 +665,7 @@ struct FamilyRow: View {
                     .fill(entity.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
                     .frame(width: 9, height: 9)
             }
-            Text(isPet ? FamilyList.petName(entity) : entity.name)
+            Text(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
@@ -680,11 +680,27 @@ struct FamilyRow: View {
 
 @MainActor
 enum FamilyList {
-    /// People set up in the hub, or failing that, devices it tracks (not pets).
+    /// Family members, located by their iPhones from the hub's Apple
+    /// (iCloud) connection. Brian asked for iPhones only, so iPads, Macs and
+    /// watches are left out. Without any, falls back to people set up in the hub.
     static func people(_ hub: HubStore) -> [HubEntity] {
-        let people = hub.list("person")
-        if !people.isEmpty { return people }
-        return hub.list("device_tracker").filter { hub.platforms[$0.entityId] != "tryfi" }
+        let phones = hub.list(platform: "icloud", domain: "device_tracker")
+            .filter { $0.name.localizedCaseInsensitiveContains("iphone")
+                || ($0["device_name"]?.string ?? "").localizedCaseInsensitiveContains("iphone") }
+        if !phones.isEmpty { return phones.sorted { personName($0) < personName($1) } }
+        return hub.list("person")
+    }
+
+    /// "Brian's iPhone" reads as "Brian".
+    static func personName(_ entity: HubEntity) -> String {
+        let name = entity.name
+        for suffix in ["'s iPhone", "’s iPhone", " iPhone"] {
+            if let range = name.range(of: suffix, options: [.caseInsensitive, .backwards]), range.upperBound == name.endIndex {
+                let owner = name[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+                if !owner.isEmpty { return owner }
+            }
+        }
+        return name
     }
 
     /// Dogs wearing a Fi collar, from the community TryFi connector.

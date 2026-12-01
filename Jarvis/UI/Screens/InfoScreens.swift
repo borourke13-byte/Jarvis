@@ -169,10 +169,10 @@ struct FamilyScreen: View {
         let pets = FamilyList.pets(hub)
         let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
         if !located.isEmpty {
-            Map {
+            Map(initialPosition: .region(FamilyList.mapRegion(located))) {
                 ForEach(located) { entity in
                     let isPet = pets.contains(entity)
-                    Annotation(isPet ? FamilyList.petName(entity) : entity.name, coordinate: CLLocationCoordinate2D(
+                    Annotation(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity), coordinate: CLLocationCoordinate2D(
                         latitude: entity["latitude"]?.double ?? 0,
                         longitude: entity["longitude"]?.double ?? 0
                     )) {
@@ -202,7 +202,7 @@ struct FamilyScreen: View {
                     Circle()
                         .fill(person.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
                         .frame(width: 12, height: 12)
-                    Text(person.name).foregroundStyle(Theme.text)
+                    Text(FamilyList.personName(person)).foregroundStyle(Theme.text)
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(FamilyList.whereabouts(person)).foregroundStyle(Theme.text)
@@ -270,5 +270,23 @@ struct PetPanel: View {
                 .foregroundStyle(Theme.text)
             }
         }
+    }
+}
+
+extension FamilyList {
+    /// Fits everyone on the map, but never closer than about two miles
+    /// across, so a single dot still shows the neighborhood around it.
+    static func mapRegion(_ entities: [HubEntity]) -> MKCoordinateRegion {
+        let lats = entities.compactMap { $0["latitude"]?.double }
+        let lons = entities.compactMap { $0["longitude"]?.double }
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else {
+            return MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 40.16, longitude: -83.08),
+                                      span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03))
+        }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)
+        let span = MKCoordinateSpan(latitudeDelta: max(0.03, (maxLat - minLat) * 1.4),
+                                    longitudeDelta: max(0.03, (maxLon - minLon) * 1.4))
+        return MKCoordinateRegion(center: center, span: span)
     }
 }
