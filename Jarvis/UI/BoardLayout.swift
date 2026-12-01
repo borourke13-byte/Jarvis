@@ -98,8 +98,8 @@ extension View {
 }
 
 /// A grid where each tile covers a block of cells. Tiles keep their board
-/// order and each goes into the first free spot big enough for it, so small
-/// tiles fill the gaps beside tall ones.
+/// order: each goes into the first free spot after the tile before it, so
+/// later tiles fill the space beside tall ones.
 struct BoardGrid: Layout {
     var columns: Int
     var cellHeight: CGFloat
@@ -120,10 +120,14 @@ struct BoardGrid: Layout {
             let span = subview[TileSpanKey.self]
             let width = min(max(span.width, 1), columns)
             let height = max(span.height, 1)
-            var row = 0
+            // Never place a tile before the one ahead of it in the board's
+            // order, so what's on screen reads in the saved order.
+            var row = result.last?.row ?? 0
+            let firstColumn = result.last.map { $0.column + $0.width } ?? 0
             var spot: Placement?
             while spot == nil {
-                for column in 0...(columns - width) where free(column, row, width, height) {
+                let start = row == (result.last?.row ?? -1) ? firstColumn : 0
+                for column in 0...(columns - width) where column >= start && free(column, row, width, height) {
                     spot = Placement(column: column, row: row, width: width, height: height)
                     break
                 }
