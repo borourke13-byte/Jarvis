@@ -45,6 +45,18 @@ struct SettingsView: View {
                 Text("The name Jarvis greets you by on this device. Left blank, a Mac uses the first name on its user account, and an iPhone or iPad uses the first word of the name on your hub account\(hub.userName.map { " (\"\($0)\")" } ?? ""). The voice is a stand-in, the best British voice on this device, until Jarvis's own voice is made.")
             }
 
+            if !FamilyList.people(hub).isEmpty {
+                Section {
+                    ForEach(FamilyList.people(hub)) { person in
+                        FamilyHomeField(name: FamilyList.personName(person))
+                    }
+                } header: {
+                    Text("Family homes")
+                } footer: {
+                    Text("For family who live somewhere other than this house. When their iPhone is at that address, Jarvis shows them as home. Press Return to save.")
+                }
+            }
+
             Section("Connection") {
                 LabeledContent("Status", value: statusText)
                 if let heard = hub.lastHeardFrom {
@@ -85,5 +97,21 @@ struct SettingsView: View {
         case .connected: return "Connected"
         case .failed(let reason): return reason
         }
+    }
+}
+
+struct FamilyHomeField: View {
+    let name: String
+    @State private var address = ""
+
+    var body: some View {
+        TextField("\(name)'s home address, if not here", text: $address)
+            .onAppear { address = FamilyPlaces.shared.homeAddresses[name] ?? "" }
+            .onSubmit { FamilyPlaces.shared.setHome(address, for: name) }
+            .onDisappear {
+                if address != (FamilyPlaces.shared.homeAddresses[name] ?? "") {
+                    FamilyPlaces.shared.setHome(address, for: name)
+                }
+            }
     }
 }

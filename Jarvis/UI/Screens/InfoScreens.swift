@@ -200,7 +200,7 @@ struct FamilyScreen: View {
             Panel {
                 HStack {
                     Circle()
-                        .fill(person.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
+                        .fill(FamilyList.isHome(person) ? Theme.good : Theme.secondary.opacity(0.5))
                         .frame(width: 12, height: 12)
                     Text(FamilyList.personName(person)).foregroundStyle(Theme.text)
                     Spacer()
@@ -245,7 +245,7 @@ struct PetPanel: View {
                         .foregroundStyle(Theme.warm)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(FamilyList.petName(pet)).font(.headline).foregroundStyle(Theme.text)
-                        Text(FamilyList.whereabouts(pet))
+                        Text(FamilyList.whereabouts(pet, isPet: true))
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
                     }

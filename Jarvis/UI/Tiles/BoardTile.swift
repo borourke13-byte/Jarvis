@@ -676,7 +676,7 @@ struct FamilyRow: View {
                     .frame(width: 9)
             } else {
                 Circle()
-                    .fill(entity.state == "home" ? Theme.good : Theme.secondary.opacity(0.5))
+                    .fill(FamilyList.isHome(entity) ? Theme.good : Theme.secondary.opacity(0.5))
                     .frame(width: 9, height: 9)
             }
             Text(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity))
@@ -684,7 +684,7 @@ struct FamilyRow: View {
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(FamilyList.whereabouts(entity))
+            Text(FamilyList.whereabouts(entity, isPet: isPet))
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
                 .lineLimit(1)
@@ -705,16 +705,36 @@ enum FamilyList {
         return hub.list("person")
     }
 
-    /// "Brian's iPhone" reads as "Brian".
+    /// The person's name, not the phone's: "Brian's iPhone 17 Pro" and
+    /// "iPhone (Gillian)" both read as the person's first name.
     static func personName(_ entity: HubEntity) -> String {
-        let name = entity.name
-        for suffix in ["'s iPhone", "’s iPhone", " iPhone"] {
-            if let range = name.range(of: suffix, options: [.caseInsensitive, .backwards]), range.upperBound == name.endIndex {
-                let owner = name[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-                if !owner.isEmpty { return owner }
-            }
+        for text in [entity.name, entity["device_name"]?.string ?? ""] {
+            if let owner = ownerName(in: text) { return owner }
         }
-        return name
+        if let owner = entity["owner_fullname"]?.string, let first = owner.split(separator: " ").first {
+            return String(first)
+        }
+        return entity.name
+    }
+
+    private static func ownerName(in text: String) -> String? {
+        guard let phone = text.range(of: "iphone", options: .caseInsensitive) else { return nil }
+        var before = String(text[..<phone.lowerBound]).trimmingCharacters(in: .whitespaces)
+        for possessive in ["'s", "’s", "s'", "s’"] where before.lowercased().hasSuffix(possessive) {
+            before = String(before.dropLast(possessive.count))
+        }
+        before = before.trimmingCharacters(in: CharacterSet.whitespaces.union(.punctuationCharacters))
+        if !before.isEmpty { return before }
+        let after = text[phone.upperBound...]
+        if let open = after.firstIndex(of: "("), let close = after.lastIndex(of: ")"), open < close {
+            let inside = after[after.index(after: open)..<close].trimmingCharacters(in: .whitespaces)
+            if !inside.isEmpty { return inside }
+        }
+        return nil
+    }
+
+    static func isHome(_ entity: HubEntity) -> Bool {
+        FamilyPlaces.shared.isHome(entity, name: personName(entity))
     }
 
     /// Dogs wearing a Fi collar, from the community TryFi connector.
@@ -738,7 +758,10 @@ enum FamilyList {
         return name
     }
 
-    static func whereabouts(_ entity: HubEntity) -> String {
+    /// For people: "Home", a hub place, or the street address. For pets:
+    /// home or away as the collar reports it.
+    static func whereabouts(_ entity: HubEntity, isPet: Bool = false) -> String {
+        if !isPet { return FamilyPlaces.shared.whereabouts(entity, name: personName(entity)) }
         switch entity.state {
         case "home": return "Home"
         case "not_home": return "Away"

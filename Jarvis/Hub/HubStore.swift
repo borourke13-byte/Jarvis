@@ -214,7 +214,33 @@ final class HubStore {
         deviceIds = deviceMap
         entityCategories = categoryMap
         hiddenEntities = hidden
+        writeTrackerCheck()
         await loadCameraCapabilities()
+    }
+
+    /// Temporary: lists the location trackers the hub reports (names and
+    /// which details they carry, no positions) in Application Support/Jarvis/
+    /// tracker-check.txt on this device, to sort out the Family screen.
+    private func writeTrackerCheck() {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var lines: [String] = []
+        for tracker in list("device_tracker").sorted(by: { $0.entityId < $1.entityId }) {
+            let keys = tracker.attributes.keys.filter { !["latitude", "longitude", "gps_accuracy"].contains($0) }.sorted()
+            lines.append([
+                tracker.entityId,
+                "platform=\(platforms[tracker.entityId] ?? "?")",
+                "name=\(tracker.name)",
+                "state=\(tracker.state)",
+                "device_name=\(tracker["device_name"]?.string ?? "-")",
+                "owner_fullname=\(tracker["owner_fullname"]?.string ?? "-")",
+                "has_location=\(tracker["latitude"] != nil)",
+                "attributes=\(keys.joined(separator: ","))",
+            ].joined(separator: " | "))
+        }
+        lines.append("person entities: " + list("person").map { "\($0.entityId) (\($0.name)) state=\($0.state)" }.joined(separator: "; "))
+        try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("tracker-check.txt"), atomically: true, encoding: .utf8)
     }
 
     private func loadCameraCapabilities() async {
