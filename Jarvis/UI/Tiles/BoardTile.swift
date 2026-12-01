@@ -292,9 +292,10 @@ struct CamerasTile: View {
         if cameras.isEmpty {
             QuietTile(text: "Nest doorbell and cameras aren't connected yet")
         } else {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 ForEach(cameras.prefix(3)) { camera in
                     CameraPicture(entity: camera, refreshSeconds: 60)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }

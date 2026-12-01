@@ -18,8 +18,11 @@ struct CameraPicture: View {
     @State private var fetchedAt: Date?
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Rectangle().fill(Theme.raised)
+        // Every camera box is the same 16:9 shape, whatever its picture is.
+        Rectangle().fill(Theme.raised)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay {
             if let image {
                 picture(image)
                     .resizable()
@@ -55,6 +58,8 @@ struct CameraPicture: View {
                     .foregroundStyle(Theme.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            }
+            .overlay(alignment: .bottomLeading) {
             HStack(spacing: 6) {
                 Text(entity.name)
                 if entity.isOffline { Text("· offline") }
@@ -65,8 +70,7 @@ struct CameraPicture: View {
             .background(.black.opacity(0.55), in: Capsule())
             .foregroundStyle(.white)
             .padding(8)
-        }
-        .aspectRatio(16 / 9, contentMode: .fit)
+            }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task(id: entity.entityId) {
             while !Task.isCancelled {
