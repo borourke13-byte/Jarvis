@@ -73,21 +73,46 @@ struct WeatherScreen: View {
 
 struct CamerasScreen: View {
     @Environment(HubStore.self) private var hub
+    /// Only one live stream at a time, to spare the battery cameras.
+    @State private var watching: String?
 
     var body: some View {
         let cameras = hub.list("camera")
         if cameras.isEmpty {
             NotConnectedNote(
-                title: "Nest doorbell and cameras aren't connected yet",
-                detail: "They need Google's one-time $5 device access fee and the model names. The outdoor camera's battery also needs charging."
+                title: "No cameras connected yet",
+                detail: "Cameras will appear here once they're hooked up to the hub."
             )
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: Theme.gap)], spacing: Theme.gap) {
                 ForEach(cameras) { camera in
-                    CameraPicture(entity: camera, refreshSeconds: 10)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if watching == camera.entityId {
+                            CameraLiveView(entity: camera)
+                        } else {
+                            Button {
+                                if camera.isWebRTCCamera && !camera.isOffline { watching = camera.entityId }
+                            } label: {
+                                CameraPicture(entity: camera, refreshSeconds: 10)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!camera.isWebRTCCamera || camera.isOffline)
+                        }
+                        HStack {
+                            Text(camera.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
+                            if camera.isOffline { OfflineBadge() }
+                            Spacer()
+                            if watching == camera.entityId {
+                                Button("Stop") { watching = nil }
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
                 }
             }
-            Text("Pictures refresh every 10 seconds.")
+            Text(cameras.contains(where: \.isWebRTCCamera)
+                 ? "Tap a camera to watch it live. One at a time, to save the battery cameras' charge."
+                 : "Pictures refresh every 10 seconds.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
         }

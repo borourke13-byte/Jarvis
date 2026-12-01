@@ -53,6 +53,7 @@ final class HubStore {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nextId = 1
     @ObservationIgnored private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
+    @ObservationIgnored private var subscriptions: [Int: (JSONValue) -> Void] = [:]
     @ObservationIgnored private var reconnectAttempt = 0
     @ObservationIgnored private var keepAliveTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -226,6 +227,10 @@ final class HubStore {
                 continuation.resume(throwing: HubError.hub(text))
             }
         case "event":
+            if let id = message["id"]?.int, let handler = subscriptions[id] {
+                handler(message["event"] ?? .null)
+                return
+            }
             guard let data = message["event"]?["data"], let id = data["entity_id"]?.string else { return }
             if let newState = data["new_state"], let entity = HubEntity(json: newState) {
                 if entities[id] == nil && platforms[id] == nil && !platforms.isEmpty {
@@ -261,6 +266,40 @@ final class HubStore {
                 }
             }
         }
+    }
+
+    /// Starts a subscription, such as a camera's live video negotiation. The
+    /// handler is registered before sending, so no early event is missed.
+    func subscribe(_ payload: [String: JSONValue], onEvent: @escaping (JSONValue) -> Void) async throws -> Int {
+        guard let task = socket, status == .connected else { throw HubError.notConnected }
+        let id = nextId
+        nextId += 1
+        subscriptions[id] = onEvent
+        var message = payload
+        message["id"] = .int(id)
+        do {
+            _ = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONValue, Error>) in
+                pending[id] = continuation
+                Task {
+                    do {
+                        try await self.send(task, message)
+                    } catch {
+                        if let waiting = self.pending.removeValue(forKey: id) {
+                            waiting.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+        } catch {
+            subscriptions[id] = nil
+            throw error
+        }
+        return id
+    }
+
+    func unsubscribe(_ id: Int) {
+        guard subscriptions.removeValue(forKey: id) != nil else { return }
+        Task { try? await request(["type": "unsubscribe_events", "subscription": .int(id)]) }
     }
 
     /// Ask the hub to do something, such as turning on a light.
@@ -428,6 +467,7 @@ final class HubStore {
     }
 
     private func failPending(_ error: Error) {
+        subscriptions.removeAll()
         let waiting = pending
         pending.removeAll()
         for continuation in waiting.values { continuation.resume(throwing: error) }

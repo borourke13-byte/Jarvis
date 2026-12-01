@@ -24,6 +24,15 @@ struct CameraPicture: View {
                 picture(image)
                     .resizable()
                     .scaledToFill()
+            } else if entity.isWebRTCCamera && !entity.isOffline {
+                VStack(spacing: 6) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 34))
+                    Text("Live view")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(Theme.accent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Image(systemName: entity.isOffline ? "video.slash" : "video")
                     .font(.title)
@@ -45,7 +54,7 @@ struct CameraPicture: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task(id: entity.entityId) {
             while !Task.isCancelled {
-                if !entity.isOffline, let data = await hub.cameraPicture(entity.entityId) {
+                if !entity.isOffline, !entity.isWebRTCCamera, let data = await hub.cameraPicture(entity.entityId) {
                     image = PlatformImage(data: data)
                     fetchedAt = Date()
                 }
