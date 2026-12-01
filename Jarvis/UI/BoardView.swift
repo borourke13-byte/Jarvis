@@ -60,7 +60,12 @@ struct BoardView: View {
             BoardTile(area: area, open: open, editing: true)
                 .allowsHitTesting(false)
                 .overlay {
+                    #if os(macOS)
+                    TileEditor(tile: tile, columns: columns, step: step, targeted: dropTarget == tile.id,
+                               moved: { dragMoved(tile, $0) }, moveEnded: { dragEnded(tile) })
+                    #else
                     TileEditor(tile: tile, columns: columns, step: step, targeted: dropTarget == tile.id)
+                    #endif
                 }
                 .background {
                     GeometryReader { proxy in
@@ -89,8 +94,6 @@ struct BoardView: View {
                 } isTargeted: { over in
                     if over { dropTarget = tile.id } else if dropTarget == tile.id { dropTarget = nil }
                 }
-                #else
-                .gesture(moveGesture(for: tile))
                 #endif
                 .zIndex(dragging == tile.id ? 1 : 0)
         } else {
@@ -114,14 +117,6 @@ struct BoardView: View {
         dropTarget = nil
     }
 
-    #if os(macOS)
-    /// On the Mac, click and drag.
-    private func moveGesture(for tile: TileConfig) -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
-            .onChanged { dragMoved(tile, $0) }
-            .onEnded { _ in dragEnded(tile) }
-    }
-    #endif
 
     @ViewBuilder
     private var hiddenTiles: some View {
@@ -249,6 +244,11 @@ struct TileEditor: View {
     /// How far a cell plus its gap is, to turn a drag into whole cells.
     let step: CGSize
     let targeted: Bool
+    /// On the Mac, dragging the tile's body moves it. This lives on the body
+    /// alone, beside the buttons and the resize handle rather than around
+    /// them, so dragging the handle resizes instead of moving.
+    var moved: ((DragGesture.Value) -> Void)?
+    var moveEnded: (() -> Void)?
 
     @State private var startSize: (width: Int, height: Int)?
 
@@ -263,6 +263,12 @@ struct TileEditor: View {
                                style: StrokeStyle(lineWidth: targeted ? 3 : 2, dash: targeted ? [] : [8, 6]))
         }
         .contentShape(shape)
+        .gesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
+                .onChanged { moved?($0) }
+                .onEnded { _ in moveEnded?() },
+            including: moved == nil ? .subviews : .all
+        )
         .overlay(alignment: .topTrailing) {
             Button {
                 withAnimation(.snappy) { arrangement.setHidden(tile.id, true) }
