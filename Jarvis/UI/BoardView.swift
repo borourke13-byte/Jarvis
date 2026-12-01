@@ -15,6 +15,11 @@ struct BoardView: View {
     @State private var tileFrames: [String: CGRect] = [:]
 
     static let cellHeight: CGFloat = 180
+    #if os(iOS)
+    static let moveHint = "Press and hold a tile, then drag it onto another to move it."
+    #else
+    static let moveHint = "Drag a tile onto another to move it."
+    #endif
 
     var body: some View {
         GeometryReader { geometry in
@@ -25,7 +30,7 @@ struct BoardView: View {
                     header
                     ConnectionBanner(openSettings: openSettings)
                     if editing {
-                        Text("Drag a tile to move it. Drag the corner handle, or use the size menu, to resize. The minus button hides a tile. This layout is saved on this device only.")
+                        Text(Self.moveHint + " Drag the corner handle, or use the size menu, to resize. The minus button hides a tile. This layout is saved on this device only.")
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
                     }
@@ -64,28 +69,55 @@ struct BoardView: View {
                 .scaleEffect(dragging == tile.id ? 1.03 : 1)
                 .opacity(dragging == tile.id ? 0.85 : 1)
                 .offset(dragging == tile.id ? dragOffset : .zero)
-                .gesture(
-                    DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
-                        .onChanged { drag in
-                            dragging = tile.id
-                            dragOffset = drag.translation
-                            dropTarget = tileFrames.first { $0.key != tile.id && $0.value.contains(drag.location) }?.key
-                        }
-                        .onEnded { _ in
-                            let target = dropTarget
-                            withAnimation(.snappy) {
-                                if let target { arrangement.move(tile.id, onto: target) }
-                                dragging = nil
-                                dragOffset = .zero
-                            }
-                            dropTarget = nil
-                        }
-                )
+                .gesture(moveGesture(for: tile))
                 .zIndex(dragging == tile.id ? 1 : 0)
         } else {
             BoardTile(area: area, open: open)
         }
     }
+
+    private func dragMoved(_ tile: TileConfig, _ drag: DragGesture.Value) {
+        dragging = tile.id
+        dragOffset = drag.translation
+        dropTarget = tileFrames.first { $0.key != tile.id && $0.value.contains(drag.location) }?.key
+    }
+
+    private func dragEnded(_ tile: TileConfig) {
+        let target = dropTarget
+        withAnimation(.snappy) {
+            if let target { arrangement.move(tile.id, onto: target) }
+            dragging = nil
+            dragOffset = .zero
+        }
+        dropTarget = nil
+    }
+
+    #if os(iOS)
+    /// On a touch screen, press and hold to pick a tile up, like the home
+    /// screen, so an ordinary swipe still scrolls the board.
+    private func moveGesture(for tile: TileConfig) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.35)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("board")))
+            .onChanged { value in
+                switch value {
+                case .second(true, let drag?):
+                    dragMoved(tile, drag)
+                case .second(true, nil):
+                    withAnimation(.snappy) { dragging = tile.id }
+                default:
+                    break
+                }
+            }
+            .onEnded { _ in dragEnded(tile) }
+    }
+    #else
+    /// On the Mac, click and drag.
+    private func moveGesture(for tile: TileConfig) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
+            .onChanged { dragMoved(tile, $0) }
+            .onEnded { _ in dragEnded(tile) }
+    }
+    #endif
 
     @ViewBuilder
     private var hiddenTiles: some View {
