@@ -10,6 +10,9 @@ struct BoardView: View {
     @State private var arrangement = BoardArrangement.shared
     @State private var editing = false
     @State private var dropTarget: String?
+    @State private var dragging: String?
+    @State private var dragOffset: CGSize = .zero
+    @State private var tileFrames: [String: CGRect] = [:]
 
     static let cellHeight: CGFloat = 180
 
@@ -32,6 +35,8 @@ struct BoardView: View {
                                 .tileSpan(width: tile.width, height: tile.height)
                         }
                     }
+                    .coordinateSpace(name: "board")
+                    .onPreferenceChange(TileFramesKey.self) { tileFrames = $0 }
                     .animation(.snappy, value: arrangement.visible)
                     if editing { hiddenTiles }
                 }
@@ -50,21 +55,33 @@ struct BoardView: View {
                 .overlay {
                     TileEditor(tile: tile, columns: columns, step: step, targeted: dropTarget == tile.id)
                 }
-                .draggable(tile.id) {
-                    Label(area.title, systemImage: area.symbol)
-                        .font(.headline)
-                        .padding(14)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .foregroundStyle(Theme.text)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: TileFramesKey.self,
+                                               value: [tile.id: proxy.frame(in: .named("board"))])
+                    }
                 }
-                .dropDestination(for: String.self) { names, _ in
-                    guard let name = names.first else { return false }
-                    arrangement.move(name, onto: tile.id)
-                    dropTarget = nil
-                    return true
-                } isTargeted: { over in
-                    if over { dropTarget = tile.id } else if dropTarget == tile.id { dropTarget = nil }
-                }
+                .scaleEffect(dragging == tile.id ? 1.03 : 1)
+                .opacity(dragging == tile.id ? 0.85 : 1)
+                .offset(dragging == tile.id ? dragOffset : .zero)
+                .gesture(
+                    DragGesture(minimumDistance: 4, coordinateSpace: .named("board"))
+                        .onChanged { drag in
+                            dragging = tile.id
+                            dragOffset = drag.translation
+                            dropTarget = tileFrames.first { $0.key != tile.id && $0.value.contains(drag.location) }?.key
+                        }
+                        .onEnded { _ in
+                            let target = dropTarget
+                            withAnimation(.snappy) {
+                                if let target { arrangement.move(tile.id, onto: target) }
+                                dragging = nil
+                                dragOffset = .zero
+                            }
+                            dropTarget = nil
+                        }
+                )
+                .zIndex(dragging == tile.id ? 1 : 0)
         } else {
             BoardTile(area: area, open: open)
         }
@@ -293,5 +310,13 @@ struct TileEditor: View {
     private func heightName(_ height: Int) -> String {
         let name = ["Normal", "Tall", "Extra tall"][height - 1]
         return (height == tile.height ? "✓ " : "") + name
+    }
+}
+
+/// Where each tile sits on the board, so a dragged tile knows what it's over.
+struct TileFramesKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { $1 }
     }
 }
