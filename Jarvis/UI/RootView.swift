@@ -31,11 +31,13 @@ struct RootView: View {
     private func greet() async {
         // Launched with "-JarvisQuiet YES" (as after an automatic rebuild):
         // open without speaking.
-        guard speakGreeting, !UserDefaults.standard.bool(forKey: "JarvisQuiet") else { return }
         #if targetEnvironment(simulator)
         // Test copies in the simulator play through the Mac's speakers.
-        return
+        let inSimulator = true
+        #else
+        let inSimulator = false
         #endif
+        guard speakGreeting, !inSimulator, !UserDefaults.standard.bool(forKey: "JarvisQuiet") else { return }
         if greetingName.trimmingCharacters(in: .whitespaces).isEmpty {
             for _ in 0..<10 where hub.userName == nil {
                 try? await Task.sleep(nanoseconds: 300_000_000)

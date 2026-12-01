@@ -553,7 +553,8 @@ struct CalendarWeek: View {
     }
 }
 
-/// This month as a grid, with today marked and each day's events.
+/// About a month at a glance: this week and the next four, so the days
+/// ahead always show even at the end of a month. Rows share the tile's height.
 struct CalendarMonth: View {
     let events: [CalendarEvent]
     /// Room for event names; otherwise each day shows dots.
@@ -562,50 +563,64 @@ struct CalendarMonth: View {
     var body: some View {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: today)) ?? today
-        let dayCount = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 30
-        let leading = (calendar.component(.weekday, from: monthStart) - calendar.firstWeekday + 7) % 7
-        let cells: [Date?] = Array(repeating: nil, count: leading)
-            + (0..<dayCount).map { calendar.date(byAdding: .day, value: $0, to: monthStart) }
+        let weekStart = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+        let weeks: [[Date]] = (0..<5).map { week in
+            (0..<7).compactMap { calendar.date(byAdding: .day, value: week * 7 + $0, to: weekStart) }
+        }
+        let last = weeks.last?.last ?? today
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
         let ordered = Array(symbols[(calendar.firstWeekday - 1)...] + symbols[..<(calendar.firstWeekday - 1)])
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 7)
-        VStack(alignment: .leading, spacing: 6) {
-            Text(monthStart.formatted(.dateTime.month(.wide).year()))
+        let sameMonth = calendar.isDate(weekStart, equalTo: last, toGranularity: .month)
+        let title = sameMonth
+            ? weekStart.formatted(.dateTime.month(.wide).year())
+            : "\(weekStart.formatted(.dateTime.month(.abbreviated))) – \(last.formatted(.dateTime.month(.abbreviated).year()))"
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Theme.secondary)
-            LazyVGrid(columns: columns, spacing: 3) {
+            HStack(spacing: 3) {
                 ForEach(Array(ordered.enumerated()), id: \.offset) { _, symbol in
                     Text(symbol)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Theme.secondary.opacity(0.7))
-                }
-                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
-                    if let day {
-                        dayCell(day, isToday: calendar.isDate(day, inSameDayAs: today),
-                                isPast: day < today,
-                                items: events.filter { calendar.isDate($0.start, inSameDayAs: day) })
-                    } else {
-                        Color.clear.frame(height: 1)
-                    }
+                        .frame(maxWidth: .infinity)
                 }
             }
+            VStack(spacing: 3) {
+                ForEach(weeks, id: \.self) { week in
+                    HStack(alignment: .top, spacing: 3) {
+                        ForEach(week, id: \.self) { day in
+                            dayCell(day,
+                                    isToday: calendar.isDate(day, inSameDayAs: today),
+                                    isPast: day < today,
+                                    startsMonth: calendar.component(.day, from: day) == 1,
+                                    items: events.filter { calendar.isDate($0.start, inSameDayAs: day) })
+                        }
+                    }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
     }
 
-    private func dayCell(_ day: Date, isToday: Bool, isPast: Bool, items: [CalendarEvent]) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(day.formatted(.dateTime.day()))
-                .font(.caption.weight(isToday ? .bold : .regular))
+    private func dayCell(_ day: Date, isToday: Bool, isPast: Bool, startsMonth: Bool, items: [CalendarEvent]) -> some View {
+        VStack(spacing: 2) {
+            Text(startsMonth ? day.formatted(.dateTime.month(.abbreviated).day()) : day.formatted(.dateTime.day()))
+                .font(.caption.weight(isToday || startsMonth ? .bold : .regular))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(isToday ? Theme.ground : (isPast ? Theme.secondary.opacity(0.5) : Theme.text))
-                .padding(.horizontal, 4)
-                .background(isToday ? Theme.alert : .clear, in: Capsule())
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(isToday ? Theme.alert : Color.clear, in: Capsule())
             if showTitles {
                 ForEach(items.prefix(2)) { event in
                     Text(event.summary)
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(Theme.accent)
                         .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if items.count > 2 {
                     Text("+\(items.count - 2)")
@@ -618,11 +633,10 @@ struct CalendarMonth: View {
                         Circle().fill(Theme.accent).frame(width: 4, height: 4)
                     }
                 }
-                .padding(.leading, 4)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .opacity(isPast ? 0.7 : 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.raised.opacity(isPast ? 0.15 : 0.35), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
