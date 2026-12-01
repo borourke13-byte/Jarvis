@@ -42,6 +42,12 @@ final class LiveViewCoordinator: NSObject, WKScriptMessageHandler {
             if let sdp = body["sdp"] as? String {
                 Task { await sendOffer(sdp) }
             }
+        case "frame":
+            if let text = body["data"] as? String,
+               let comma = text.firstIndex(of: ","),
+               let data = Data(base64Encoded: String(text[text.index(after: comma)...])) {
+                CameraSnapshots.shared.save(data, for: entityId)
+            }
         case "candidate":
             guard let raw = body["candidate"], let candidate = Self.json(raw) else { return }
             if let sessionId {
@@ -202,6 +208,18 @@ const post = m => window.webkit.messageHandlers.jarvis.postMessage(m);
 const label = document.getElementById('s');
 const status = t => { label.textContent = t; label.style.display = t ? 'block' : 'none'; };
 let pc = null;
+let grabber = null;
+// Saves a picture every 10 seconds while the video plays, for the board tile.
+const grab = () => {
+  const v = document.getElementById('v');
+  if (!v.videoWidth) return;
+  const c = document.createElement('canvas');
+  const scale = Math.min(1, 960 / v.videoWidth);
+  c.width = Math.round(v.videoWidth * scale);
+  c.height = Math.round(v.videoHeight * scale);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  try { post({type: 'frame', data: c.toDataURL('image/jpeg', 0.7)}); } catch (e) {}
+};
 window.jarvis = {
   async start(cfg) {
     try {
@@ -216,7 +234,10 @@ window.jarvis = {
       };
       pc.oniceconnectionstatechange = () => {
         const s = pc ? pc.iceConnectionState : '';
-        if (s === 'connected' || s === 'completed') status('');
+        if (s === 'connected' || s === 'completed') {
+          status('');
+          if (!grabber) { setTimeout(grab, 2500); grabber = setInterval(grab, 10000); }
+        }
         else if (s === 'failed') status('Live view failed');
         else if (s === 'disconnected') status('Connection lost');
       };
@@ -239,8 +260,45 @@ window.jarvis = {
     } catch (e) {}
   },
   fail(text) { status(text); },
-  stop() { if (pc) { pc.close(); pc = null; } }
+  stop() { grab(); if (grabber) { clearInterval(grabber); grabber = null; } if (pc) { pc.close(); pc = null; } }
 };
 post({type: 'ready'});
 </script></body></html>
 """
+
+/// The last picture Jarvis saw from each live-only camera, kept on this
+/// device so board tiles have something to show between live views.
+@Observable
+@MainActor
+final class CameraSnapshots {
+    static let shared = CameraSnapshots()
+
+    private(set) var pictures: [String: Data] = [:]
+    private(set) var takenAt: [String: Date] = [:]
+
+    private let folder: URL? = {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let url = base.appendingPathComponent("Jarvis/CameraSnapshots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    private init() {
+        guard let folder,
+              let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return }
+        for file in files where file.pathExtension == "jpg" {
+            let id = file.deletingPathExtension().lastPathComponent
+            pictures[id] = try? Data(contentsOf: file)
+            takenAt[id] = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+    }
+
+    func save(_ data: Data, for entityId: String) {
+        pictures[entityId] = data
+        takenAt[entityId] = Date()
+        if let folder {
+            try? data.write(to: folder.appendingPathComponent("\(entityId).jpg"), options: .atomic)
+        }
+    }
+}

@@ -24,6 +24,22 @@ struct CameraPicture: View {
                 picture(image)
                     .resizable()
                     .scaledToFill()
+            } else if hub.liveOnlyCameras.contains(entity.entityId), let saved = CameraSnapshots.shared.pictures[entity.entityId],
+                      let savedImage = PlatformImage(data: saved) {
+                picture(savedImage)
+                    .resizable()
+                    .scaledToFill()
+                    .overlay(alignment: .topTrailing) {
+                        if let when = CameraSnapshots.shared.takenAt[entity.entityId] {
+                            Text(when.relativeText)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(.black.opacity(0.55), in: Capsule())
+                                .foregroundStyle(.white)
+                                .padding(8)
+                        }
+                    }
             } else if hub.liveOnlyCameras.contains(entity.entityId) && !entity.isOffline {
                 VStack(spacing: 6) {
                     Image(systemName: "play.circle.fill")
