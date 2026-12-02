@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 import UniformTypeIdentifiers
 
 /// Cars connected to the hub: the Ram through the community Uconnect
@@ -128,6 +129,15 @@ enum Cars {
         return FamilyPlaces.shared.whereabouts(vehicle, name: name(hub, vehicle))
     }
 
+    /// Where the car is on the map, when the hub knows.
+    static func coordinate(_ vehicle: HubEntity) -> CLLocationCoordinate2D? {
+        guard vehicle.domain == "device_tracker",
+              let lat = vehicle["latitude"]?.double, let lon = vehicle["longitude"]?.double else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    static let noLocation = "Location not available yet"
+
     /// Remote commands the connector offers as buttons (horn, lights, and so on).
     static func commands(_ hub: HubStore, _ vehicle: HubEntity) -> [HubEntity] {
         hub.siblings(of: vehicle).filter { $0.domain == "button" && !$0.isOffline }
@@ -184,12 +194,10 @@ struct CarSummary: View {
             }
             .font(.subheadline)
             .foregroundStyle(Theme.text)
-            if let place = Cars.whereabouts(hub, vehicle) {
-                Text(place)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
-            }
+            Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
             if !warnings.isEmpty {
                 Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.semibold))
@@ -272,13 +280,8 @@ struct CarPanel: View {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(name).font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
-                        if let place = Cars.whereabouts(hub, vehicle) {
-                            Text(place).foregroundStyle(Theme.secondary)
-                        } else {
-                            Text("This car doesn't report its location to the hub.")
-                                .font(.caption)
-                                .foregroundStyle(Theme.secondary)
-                        }
+                        Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                            .foregroundStyle(Theme.secondary)
                         if let updated = Cars.part(hub, vehicle, "last_info_update_at"),
                            let date = HubDate.parse(updated.state) {
                             Text("Last reported \(date.relativeText)")
@@ -299,6 +302,18 @@ struct CarPanel: View {
                             .buttonStyle(.borderless)
                             .font(.caption)
                     }
+                }
+
+                if let spot = Cars.coordinate(vehicle) {
+                    Map(initialPosition: .region(MKCoordinateRegion(center: spot, latitudinalMeters: 1500, longitudinalMeters: 1500))) {
+                        Marker(name, systemImage: "car.fill", coordinate: spot)
+                            .tint(Theme.accent)
+                    }
+                    // Re-centers when the car moves.
+                    .id("\(spot.latitude),\(spot.longitude)")
+                    .frame(height: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityLabel("Map showing where the \(name) is")
                 }
 
                 let warnings = Cars.warnings(hub, vehicle)

@@ -12,47 +12,60 @@ struct WeatherScreen: View {
                 HStack(spacing: 24) {
                     Image(systemName: WeatherText.symbol(weather.state))
                         .symbolRenderingMode(.multicolor)
-                        .font(.system(size: 72))
-                    VStack(alignment: .leading, spacing: 6) {
+                        .font(.system(size: 64))
+                    VStack(alignment: .leading, spacing: 4) {
                         Text(formatTemperature(weather["temperature"]?.double))
-                            .font(.system(size: 64, weight: .semibold, design: .rounded))
+                            .font(.system(size: 60, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.text)
                         Text(WeatherText.condition(weather.state))
                             .font(.title3)
                             .foregroundStyle(Theme.secondary)
                     }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 6) {
-                        if let humidity = weather["humidity"]?.double {
-                            Label("\(Int(humidity))% humidity", systemImage: "humidity")
+                    VStack(alignment: .trailing, spacing: 8) {
+                        if let feels = weather["apparent_temperature"]?.double {
+                            Label("Feels like \(formatTemperature(feels))", systemImage: "thermometer.medium")
                         }
                         if let wind = weather["wind_speed"]?.double {
                             Label("Wind \(Int(wind.rounded())) \(weather["wind_speed_unit"]?.string ?? "")", systemImage: "wind")
+                        }
+                        if let humidity = weather["humidity"]?.double {
+                            Label("\(Int(humidity))% humidity", systemImage: "humidity")
                         }
                     }
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                 }
             }
+            SectionTitle(text: "Radar")
+            Panel(padding: 12) {
+                RadarLoop()
+            }
             if !hub.forecast.isEmpty {
-                SectionTitle(text: "Next days")
-                Panel {
-                    VStack(spacing: 12) {
-                        ForEach(hub.forecast.prefix(7)) { day in
-                            HStack {
-                                Text(day.date.formatted(.dateTime.weekday(.wide)))
-                                    .foregroundStyle(Theme.text)
-                                    .frame(width: 120, alignment: .leading)
+                SectionTitle(text: "Next five days")
+                HStack(spacing: Theme.gap) {
+                    ForEach(hub.forecast.prefix(5)) { day in
+                        Panel(padding: 14) {
+                            VStack(spacing: 8) {
+                                Text(Calendar.current.isDateInToday(day.date) ? "Today" : day.date.formatted(.dateTime.weekday(.abbreviated)))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.heading)
                                 Image(systemName: WeatherText.symbol(day.condition))
                                     .symbolRenderingMode(.multicolor)
-                                    .frame(width: 30)
-                                if let chance = day.precipitationChance, chance > 0 {
-                                    Text("\(Int(chance))%").font(.caption).foregroundStyle(Theme.accent)
-                                }
-                                Spacer()
-                                Text(formatTemperature(day.low)).foregroundStyle(Theme.secondary)
-                                Text(formatTemperature(day.high)).foregroundStyle(Theme.text).frame(width: 44, alignment: .trailing)
+                                    .font(.system(size: 30))
+                                    .frame(height: 36)
+                                Text(formatTemperature(day.high))
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(Theme.text)
+                                Text(formatTemperature(day.low))
+                                    .font(.subheadline)
+                                    .foregroundStyle(Theme.secondary)
+                                Label("\(Int(day.precipitationChance ?? 0))%", systemImage: "drop.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.accent)
+                                    .accessibilityLabel("\(Int(day.precipitationChance ?? 0)) percent chance of rain")
                             }
+                            .frame(maxWidth: .infinity)
                         }
                     }
                 }

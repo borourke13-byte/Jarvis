@@ -13,12 +13,18 @@ struct BoardTile: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: area.symbol)
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(glow ?? Theme.heading)
                 Text(area.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.secondary)
+                    .foregroundStyle(Theme.heading)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if let status = TileStatus.text(area, hub) {
+                    Text(status)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(glow ?? Theme.secondary)
+                        .lineLimit(1)
+                }
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Theme.secondary.opacity(0.6))
@@ -31,13 +37,31 @@ struct BoardTile: View {
         // Exactly the space the board gives it: content that doesn't fit is
         // cut off rather than pushing into the next row.
         .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .background {
+            ZStack(alignment: .topTrailing) {
+                Theme.tile
+                // A soft light in the tile's corner while it's active.
+                if let glow {
+                    Circle()
+                        .fill(glow)
+                        .frame(width: 200, height: 200)
+                        .blur(radius: 40)
+                        .opacity(0.22)
+                        .offset(x: 60, y: -60)
+                }
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
+        .shadow(color: (glow ?? .clear).opacity(0.45), radius: 22)
         .contentShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
         .onTapGesture { if !editing { open(area) } }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Open \(area.title)") { open(area) }
     }
+
+    /// The color the tile glows in, or nil when nothing is going on.
+    private var glow: Color? { TileStatus.glow(area, hub) }
 
     @ViewBuilder
     private var tileContent: some View {
@@ -52,6 +76,48 @@ struct BoardTile: View {
         case .calendar: CalendarTile()
         case .cars: CarsTile()
         case .family: FamilyTile()
+        }
+    }
+}
+
+/// What each tile says in its heading, and the color it glows in.
+@MainActor
+enum TileStatus {
+    static func glow(_ area: Area, _ hub: HubStore) -> Color? {
+        switch area {
+        case .climate:
+            switch hub.list("climate").first?["hvac_action"]?.string {
+            case "heating": return Theme.warm
+            case "cooling": return Theme.accent
+            default: return nil
+            }
+        case .media:
+            return hub.list("media_player").contains { $0.state == "playing" } ? Theme.accent : nil
+        case .lights:
+            return Lighting.all(hub).contains { $0.state == "on" } ? Theme.warm : nil
+        case .security:
+            return hub.list("alarm_control_panel").first?.state == "triggered" ? Theme.alert : nil
+        default:
+            return nil
+        }
+    }
+
+    static func text(_ area: Area, _ hub: HubStore) -> String? {
+        switch area {
+        case .climate:
+            guard let thermostat = hub.list("climate").first else { return nil }
+            switch thermostat["hvac_action"]?.string {
+            case "heating": return "Heating"
+            case "cooling": return "Cooling"
+            default: return nil
+            }
+        case .media:
+            let players = hub.list("media_player")
+            if players.contains(where: { $0.state == "playing" }) { return "Playing" }
+            let on = players.filter { !$0.isOffline && $0.state != "off" && $0.state != "standby" }.count
+            return on == 0 ? nil : "\(on) on"
+        default:
+            return nil
         }
     }
 }
@@ -72,26 +138,127 @@ struct QuietTile: View {
 
 struct ClimateTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         if let thermostat = hub.list("climate").first {
-            HStack(spacing: 16) {
-                TemperatureRing(current: thermostat["current_temperature"]?.double,
-                                target: thermostat["temperature"]?.double ?? thermostat["target_temp_low"]?.double)
-                    .frame(width: 84, height: 84)
-                VStack(alignment: .leading, spacing: 4) {
-                    if thermostat.isOffline { OfflineBadge() }
-                    Text(ClimateText.mode(thermostat))
-                        .font(.headline)
-                        .foregroundStyle(Theme.text)
-                    Text(ClimateText.target(thermostat))
+            let target = ClimateControl.target(thermostat)
+            let heating = thermostat["hvac_action"]?.string == "heating"
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    TileStepButton(symbol: "minus", label: "Lower the set point", filled: false) {
+                        ClimateControl.nudge(hub, thermostat, by: -1)
+                    }
+                    Spacer(minLength: 0)
+                    SetPointDial(target: target, current: thermostat["current_temperature"]?.double,
+                                 color: heating ? Theme.warm : Theme.accent)
+                        .frame(width: size.height >= 2 ? 132 : 104, height: size.height >= 2 ? 132 : 104)
+                    Spacer(minLength: 0)
+                    TileStepButton(symbol: "plus", label: "Raise the set point", filled: true) {
+                        ClimateControl.nudge(hub, thermostat, by: 1)
+                    }
+                }
+                .disabled(thermostat.isOffline || target == nil)
+                if thermostat.isOffline { OfflineBadge() }
+                if size.height >= 2 {
+                    Text(ClimateText.mode(thermostat) + (ClimateText.target(thermostat).isEmpty ? "" : " · " + ClimateText.target(thermostat)))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
                 }
             }
+            .frame(maxHeight: .infinity)
         } else {
             QuietTile(text: hub.hasLoaded ? "No thermostat found" : "Waiting for the hub")
         }
+    }
+}
+
+/// Moves the thermostat's set point one step. With a heat-and-cool range,
+/// both ends move together so the gap between them stays the same.
+@MainActor
+enum ClimateControl {
+    static func target(_ entity: HubEntity) -> Double? {
+        if let target = entity["temperature"]?.double { return target }
+        if let low = entity["target_temp_low"]?.double, let high = entity["target_temp_high"]?.double {
+            return entity["hvac_action"]?.string == "cooling" ? high : low
+        }
+        return nil
+    }
+
+    static func nudge(_ hub: HubStore, _ entity: HubEntity, by direction: Double) {
+        let step = (entity["target_temp_step"]?.double ?? 1) * direction
+        let minimum = entity["min_temp"]?.double ?? 45
+        let maximum = entity["max_temp"]?.double ?? 92
+        func clamp(_ value: Double) -> Double { min(max(value + step, minimum), maximum) }
+        var data: [String: JSONValue]
+        if let target = entity["temperature"]?.double {
+            data = ["temperature": .double(clamp(target))]
+        } else if let low = entity["target_temp_low"]?.double, let high = entity["target_temp_high"]?.double {
+            data = ["target_temp_low": .double(clamp(low)), "target_temp_high": .double(clamp(high))]
+        } else {
+            return
+        }
+        Task { await hub.call("climate", "set_temperature", entity: entity.entityId, data: data) }
+    }
+}
+
+/// The set point in the middle of a three-quarter arc, lit up to the set point.
+struct SetPointDial: View {
+    let target: Double?
+    let current: Double?
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .trim(from: 0, to: 0.75)
+                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(135))
+            Circle()
+                .trim(from: 0, to: 0.75 * fraction)
+                .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(135))
+                .shadow(color: color, radius: 6)
+            VStack(spacing: 0) {
+                Text(formatTemperature(target))
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.text)
+                    .minimumScaleFactor(0.6)
+                Text("inside \(formatTemperature(current))")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+            }
+        }
+        .padding(5)
+        .accessibilityElement()
+        .accessibilityLabel("Set to \(formatTemperature(target)), inside \(formatTemperature(current))")
+    }
+
+    /// 60° to 85° fills the arc, as in the design.
+    private var fraction: CGFloat {
+        guard let target else { return 0 }
+        return CGFloat(min(max((target - 60) / 25, 0), 1))
+    }
+}
+
+/// A round minus or plus button used right on the tiles.
+struct TileStepButton: View {
+    let symbol: String
+    let label: String
+    var filled = false
+    var size: CGFloat = 44
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.4, weight: .semibold))
+                .frame(width: size, height: size)
+                .background(filled ? Theme.warm : Color.white.opacity(0.08), in: Circle())
+                .foregroundStyle(filled ? Theme.ground : Theme.text)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -351,17 +518,78 @@ enum WeatherText {
 
 struct CamerasTile: View {
     @Environment(HubStore.self) private var hub
+    @State private var chosen: String?
+    @State private var live = false
 
     var body: some View {
         let cameras = hub.list("camera")
         if cameras.isEmpty {
             QuietTile(text: "Nest doorbell and cameras aren't connected yet")
         } else {
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(cameras.prefix(3)) { camera in
-                    CameraPicture(entity: camera, refreshSeconds: 60)
-                        .frame(maxWidth: .infinity)
+            let camera = cameras.first(where: { $0.entityId == chosen }) ?? cameras[0]
+            let canGoLive = hub.liveOnlyCameras.contains(camera.entityId) && !camera.isOffline
+            VStack(alignment: .leading, spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    if live && canGoLive {
+                        CameraLiveView(entity: camera)
+                            .id(camera.entityId)
+                    } else {
+                        Button {
+                            if canGoLive { live = true }
+                        } label: {
+                            CameraPicture(entity: camera, refreshSeconds: 60)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canGoLive)
+                        .accessibilityHint(canGoLive ? "Watches it live" : "")
+                    }
+                    if live && canGoLive {
+                        HStack(spacing: 6) {
+                            Circle().fill(Theme.alert).frame(width: 8, height: 8)
+                            Text("LIVE · \(camera.name)").font(.caption.weight(.bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color(hex: 0x0F151C).opacity(0.8), in: Capsule())
+                        .foregroundStyle(Theme.alert)
+                        .padding(8)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: 6) {
+                    ForEach(cameras) { option in
+                        let picked = option.entityId == camera.entityId
+                        Button {
+                            chosen = option.entityId
+                        } label: {
+                            Text(option.name)
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 32)
+                                .background(picked ? Theme.text : Color(hex: 0x243140), in: Capsule())
+                                .foregroundStyle(picked ? Theme.ground : Theme.heading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(picked ? .isSelected : [])
+                    }
+                    Spacer(minLength: 0)
+                    if live && canGoLive {
+                        Button("Stop") { live = false }
+                            .buttonStyle(.plain)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 32)
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .foregroundStyle(Theme.text)
+                    }
+                }
+            }
+            // Live video ends after two minutes, to spare the battery cameras.
+            .task(id: live) {
+                guard live else { return }
+                try? await Task.sleep(nanoseconds: 120 * 1_000_000_000)
+                live = false
             }
         }
     }
@@ -371,41 +599,144 @@ struct CamerasTile: View {
 
 struct MediaTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         let players = hub.list("media_player")
-        if let player = players.first(where: { $0.state == "playing" }) ?? players.first(where: { !$0.isOffline && $0.state != "off" }) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(player.name)
-                    .font(.headline)
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                Text(MediaText.nowPlaying(player))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
-                HStack(spacing: 10) {
-                    RoundButton(symbol: player.state == "playing" ? "pause.fill" : "play.fill",
-                                label: player.state == "playing" ? "Pause" : "Play", size: 44) {
-                        Task { await hub.call("media_player", "media_play_pause", entity: player.entityId) }
-                    }
-                    RoundButton(symbol: "speaker.minus.fill", label: "Volume down", size: 44) {
-                        Task { await hub.call("media_player", "volume_down", entity: player.entityId) }
-                    }
-                    RoundButton(symbol: "speaker.plus.fill", label: "Volume up", size: 44) {
-                        Task { await hub.call("media_player", "volume_up", entity: player.entityId) }
+        let speakers = players.filter { MediaText.isSpeaker($0, hub) }
+        let tvs = players.filter { !MediaText.isSpeaker($0, hub) }
+        if players.isEmpty {
+            QuietTile(text: hub.hasLoaded ? "No TVs or speakers found" : "Waiting for the hub")
+        } else {
+            let speaker = speakers.first(where: { $0.state == "playing" }) ?? speakers.first
+            let showTVs = speaker == nil || size.isExpanded
+            let layout = size.width >= 2 && size.height == 1
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            layout {
+                if let speaker { SpeakerControls(entity: speaker) }
+                if showTVs && !tvs.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(tvs.prefix(speaker == nil ? 4 : max(1, size.height * 3 - 2))) { tv in
+                            TVSwitch(entity: tv)
+                        }
                     }
                 }
             }
-        } else if players.isEmpty {
-            QuietTile(text: hub.hasLoaded ? "No TVs or speakers found" : "Waiting for the hub")
-        } else {
-            QuietTile(text: "Everything is off")
         }
     }
 }
 
+/// What's playing on the Sonos, with play, skip and volume right on the tile.
+struct SpeakerControls: View {
+    @Environment(HubStore.self) private var hub
+    let entity: HubEntity
+
+    var body: some View {
+        let playing = entity.state == "playing"
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(entity["media_title"]?.string ?? (entity.isOffline ? "Unreachable" : entity.name))
+                    .font(.headline)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Text(entity["media_artist"]?.string ?? (playing ? "" : (entity.state == "paused" ? "Paused" : entity.name)))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 8) {
+                TileRoundButton(symbol: "backward.fill", label: "Previous track", size: 36) {
+                    Task { await hub.call("media_player", "media_previous_track", entity: entity.entityId) }
+                }
+                TileRoundButton(symbol: playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play",
+                                size: 44, tint: Theme.accent) {
+                    Task { await hub.call("media_player", "media_play_pause", entity: entity.entityId) }
+                }
+                TileRoundButton(symbol: "forward.fill", label: "Next track", size: 36) {
+                    Task { await hub.call("media_player", "media_next_track", entity: entity.entityId) }
+                }
+                Spacer(minLength: 4)
+                TileRoundButton(symbol: "minus", label: "Volume down", size: 32) {
+                    Task { await hub.call("media_player", "volume_down", entity: entity.entityId) }
+                }
+                if let level = entity["volume_level"]?.double {
+                    Capsule().fill(Color.white.opacity(0.1))
+                        .frame(width: 44, height: 6)
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Theme.text).frame(width: 44 * CGFloat(min(max(level, 0), 1)))
+                        }
+                        .accessibilityLabel("Volume \(Int(level * 100)) percent")
+                }
+                TileRoundButton(symbol: "plus", label: "Volume up", size: 32) {
+                    Task { await hub.call("media_player", "volume_up", entity: entity.entityId) }
+                }
+            }
+            .disabled(entity.isOffline)
+        }
+    }
+}
+
+/// One TV with an on/off switch.
+struct TVSwitch: View {
+    @Environment(HubStore.self) private var hub
+    let entity: HubEntity
+
+    var body: some View {
+        let isOn = !entity.isOffline && entity.state != "off" && entity.state != "standby"
+        Button {
+            Task { await hub.call("media_player", isOn ? "turn_off" : "turn_on", entity: entity.entityId) }
+        } label: {
+            HStack {
+                Text(entity.name)
+                    .font(.caption)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(isOn ? "On" : "Off")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 40, height: 24)
+                    .background(isOn ? Theme.text : Color(hex: 0x243140), in: Capsule())
+                    .foregroundStyle(isOn ? Theme.ground : Theme.secondary)
+            }
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(entity.name), \(isOn ? "on" : "off")")
+        .accessibilityHint(isOn ? "Turns it off" : "Turns it on")
+    }
+}
+
+/// A small round button for the tiles.
+struct TileRoundButton: View {
+    let symbol: String
+    let label: String
+    var size: CGFloat = 40
+    var tint: Color? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.38, weight: .semibold))
+                .frame(width: size, height: size)
+                .background(tint ?? Color.white.opacity(0.08), in: Circle())
+                .foregroundStyle(tint == nil ? Theme.text : Theme.ground)
+                .shadow(color: (tint ?? .clear).opacity(0.6), radius: tint == nil ? 0 : 10)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
 enum MediaText {
+    @MainActor
+    static func isSpeaker(_ entity: HubEntity, _ hub: HubStore) -> Bool {
+        hub.platforms[entity.entityId] == "sonos" || entity.name.lowercased().contains("sonos")
+            || entity.entityId.contains("sonos") || entity["device_class"]?.string == "speaker"
+    }
+
     static func nowPlaying(_ player: HubEntity) -> String {
         if let title = player["media_title"]?.string {
             if let artist = player["media_artist"]?.string { return "\(title) · \(artist)" }

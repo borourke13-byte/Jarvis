@@ -19,6 +19,15 @@ struct WeatherAlert: Identifiable, Hashable {
     let ends: Date?
 }
 
+/// Something that pops up at the top of the board until it's dismissed.
+struct Popup: Identifiable, Hashable {
+    let id: String
+    let label: String
+    let text: String
+    let severe: Bool
+    let link: URL?
+}
+
 /// News sources Brian picked (2026-12-01): Fox News for national, FOX 28
 /// (WTTE) for Columbus, Fox Business for markets, and the National Weather
 /// Service for alerts. Each feed was checked to load before it was added.
@@ -57,10 +66,44 @@ final class NewsStore {
     private(set) var updated: Date?
     @ObservationIgnored private var loading = false
 
-    /// Refreshes at most every ten minutes unless forced.
+    /// Alerts and stories Brian has dismissed, kept so they don't come back.
+    private(set) var dismissed: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "dismissedAlerts") ?? [])
+
+    /// What pops up at the top of the board: weather alerts for the county
+    /// first, then breaking stories from the last three hours. The feeds don't
+    /// mark stories as breaking, so a story counts when its headline says so.
+    var popups: [Popup] {
+        let weather = alerts.map {
+            Popup(id: "nws-\($0.id)", label: "WEATHER · NWS", text: $0.headline,
+                  severe: $0.severity == "Extreme" || $0.severity == "Severe", link: nil)
+        }
+        let cutoff = Date().addingTimeInterval(-3 * 3600)
+        let breaking = NewsSources.feeds.flatMap { items[$0.section] ?? [] }
+            .filter { $0.title.uppercased().hasPrefix("BREAKING") && ($0.published ?? .distantPast) > cutoff }
+            .map { item in
+                Popup(id: "news-\(item.id)", label: "BREAKING · \(item.source.uppercased())",
+                      text: Self.withoutBreakingPrefix(item.title), severe: false, link: item.link)
+            }
+        return (weather + breaking).filter { !dismissed.contains($0.id) }
+    }
+
+    func dismiss(_ popup: Popup) {
+        dismissed.insert(popup.id)
+        // Keep the list from growing forever: only the latest few hundred.
+        UserDefaults.standard.set(Array(dismissed.suffix(300)), forKey: "dismissedAlerts")
+    }
+
+    private static func withoutBreakingPrefix(_ title: String) -> String {
+        var text = title
+        if text.uppercased().hasPrefix("BREAKING NEWS") { text.removeFirst(13) }
+        else if text.uppercased().hasPrefix("BREAKING") { text.removeFirst(8) }
+        return text.trimmingCharacters(in: CharacterSet(charactersIn: " :-–—|"))
+    }
+
+    /// Refreshes at most every five minutes unless forced.
     func refresh(force: Bool = false) async {
         if loading { return }
-        if !force, let updated, Date().timeIntervalSince(updated) < 600 { return }
+        if !force, let updated, Date().timeIntervalSince(updated) < 300 { return }
         loading = true
         defer { loading = false }
         for feed in NewsSources.feeds {

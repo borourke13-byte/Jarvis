@@ -1,18 +1,23 @@
 import SwiftUI
 
-/// The dark look from the approved mockups.
+/// The dark "Glow" look Brian picked (tile option A, 2026-12-01): glassy
+/// tiles on a near-black ground, each lit softly in the color of its state.
 enum Theme {
-    static let ground = Color(hex: 0x0F151C)
-    static let tile = Color(hex: 0x1A222C)
+    static let ground = Color(hex: 0x0A0F15)
+    static let tile = Color(hex: 0x1C2632).opacity(0.72)
+    /// The faint light edge around each tile.
+    static let edge = Color.white.opacity(0.06)
+    /// Tile headings.
+    static let heading = Color(hex: 0xC9D6E3)
     static let raised = Color(hex: 0x253040)
     static let accent = Color(hex: 0x5BB8F5)
     static let text = Color(hex: 0xF2F5F8)
     static let secondary = Color(hex: 0x9FB0C0)
-    static let warm = Color(hex: 0xF5A65B)
+    static let warm = Color(hex: 0xF7B267)
     static let good = Color(hex: 0x6FD39B)
-    static let alert = Color(hex: 0xF28B82)
+    static let alert = Color(hex: 0xE8837A)
 
-    static let corner: CGFloat = 20
+    static let corner: CGFloat = 22
     static let gap: CGFloat = 14
 }
 
@@ -80,6 +85,7 @@ struct Panel<Content: View>: View {
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
     }
 }
 

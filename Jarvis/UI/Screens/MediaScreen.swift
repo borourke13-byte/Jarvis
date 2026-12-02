@@ -105,8 +105,7 @@ struct PlayerPanel: View {
     }
 
     private var icon: String {
-        let name = entity.name.lowercased()
-        if name.contains("sonos") || entity["device_class"]?.string == "speaker" || entity.entityId.contains("sonos") {
+        if MediaText.isSpeaker(entity, hub) {
             return "hifispeaker.fill"
         }
         return "tv"

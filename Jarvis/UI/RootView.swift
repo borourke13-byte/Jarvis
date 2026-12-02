@@ -24,6 +24,14 @@ struct RootView: View {
             .onChange(of: keepScreenOn) { _, _ in applyKeepScreenOn() }
             .onAppear(perform: applyKeepScreenOn)
             .task { await greet() }
+            .task {
+                // Breaking news and weather alerts pop up on the board, so
+                // they're checked all the time Jarvis is open.
+                while !Task.isCancelled {
+                    await NewsStore.shared.refresh()
+                    try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
+                }
+            }
     }
 
     /// Says the greeting when the app opens. Waits briefly for the hub so the
