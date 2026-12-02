@@ -1054,25 +1054,33 @@ struct FamilyTile: View {
             let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
             // A big tile gets a map beside or above the list.
             let showMap = size.isLarge && !located.isEmpty
-            let layout = size.width >= 3
+            let mapBeside = size.width >= 3
+            let layout = mapBeside
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            // Rows the list has room for, and whether each row has room for a
+            // second line (how long ago, phone or collar battery).
+            let listRows = showMap && !mapBeside ? max(1, size.height - 1) : size.height
+            let detailed = size.isExpanded && (listRows * 4 >= people.count + pets.count * 2 || size.width >= 2)
             layout {
                 if showMap {
                     FamilyMiniMap(people: people, pets: pets, located: located)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .frame(minHeight: 120)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    let room = showMap && size.width < 3 ? 4 : max(4, size.height * 4)
-                    ForEach(people.prefix(max(1, room - min(pets.count, 1)))) { person in
-                        FamilyRow(entity: person, isPet: false)
-                    }
-                    ForEach(pets.prefix(size.isExpanded ? pets.count : 1)) { pet in
-                        FamilyRow(entity: pet, isPet: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    let all = people.map { ($0, false) } + pets.map { ($0, true) }
+                    let room = detailed ? listRows * 3 : listRows * 4
+                    ForEach(all.prefix(max(1, room)), id: \.0.entityId) { entry in
+                        FamilyRow(entity: entry.0, isPet: entry.1, detailed: detailed)
+                            // Rows share the height evenly.
+                            .frame(maxHeight: size.isExpanded ? .infinity : nil, alignment: .center)
+                        if size.isExpanded && entry.0.entityId != all.prefix(max(1, room)).last?.0.entityId {
+                            Divider().overlay(Theme.edge)
+                        }
                     }
                 }
-                .frame(maxWidth: size.width >= 3 ? 320 : .infinity, alignment: .leading)
+                .frame(maxWidth: mapBeside && showMap ? 340 : .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
     }
@@ -1107,30 +1115,69 @@ struct FamilyMiniMap: View {
 }
 
 struct FamilyRow: View {
+    @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
     let entity: HubEntity
     let isPet: Bool
+    var detailed = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if isPet {
-                Image(systemName: "pawprint.fill")
-                    .font(.caption)
-                    .foregroundStyle(entity.state == "home" ? Theme.good : Theme.warm)
-                    .frame(width: 9)
-            } else {
+        let home = isPet ? entity.state == "home" : FamilyList.isHome(entity)
+        HStack(spacing: 10) {
+            ZStack {
                 Circle()
-                    .fill(FamilyList.isHome(entity) ? Theme.good : Theme.secondary.opacity(0.5))
-                    .frame(width: 9, height: 9)
+                    .fill(home ? Theme.good.opacity(0.2) : Color.white.opacity(0.06))
+                Image(systemName: isPet ? "pawprint.fill" : "person.fill")
+                    .font(.system(size: detailed ? 13 : 10))
+                    .foregroundStyle(home ? Theme.good : Theme.secondary)
             }
-            Text(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity))
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(FamilyList.whereabouts(entity, isPet: isPet))
-                .font(.caption)
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
+            .frame(width: detailed ? 30 : 20, height: detailed ? 30 : 20)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack {
+                    Text(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity))
+                        .font(.system(size: detailed ? 15 : 13, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(FamilyList.whereabouts(entity, isPet: isPet))
+                        .font(.system(size: detailed ? 13 : 11))
+                        .foregroundStyle(home ? Theme.good : Theme.secondary)
+                        .lineLimit(1)
+                }
+                if detailed {
+                    HStack(spacing: 10) {
+                        if let since = entity.lastChanged {
+                            Text("since \(since.relativeText)")
+                        }
+                        Spacer(minLength: 4)
+                        if let battery = battery {
+                            Label("\(battery)%", systemImage: batterySymbol(battery))
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(Theme.secondary.opacity(0.85))
+                    .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    /// The phone's battery from the hub's Apple connection, or the dog's
+    /// collar battery from Fi.
+    private var battery: Int? {
+        if isPet {
+            return FamilyList.petSensor(hub, pet: entity, matching: ["battery"]).flatMap { Double($0.state) }.map { Int($0.rounded()) }
+        }
+        return (entity["battery_level"]?.double ?? entity["battery"]?.double).map { Int($0.rounded()) }
+    }
+
+    private func batterySymbol(_ level: Int) -> String {
+        switch level {
+        case ..<15: return "battery.0percent"
+        case ..<40: return "battery.25percent"
+        case ..<65: return "battery.50percent"
+        case ..<90: return "battery.75percent"
+        default: return "battery.100percent"
         }
     }
 }

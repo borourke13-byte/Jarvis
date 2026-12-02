@@ -153,20 +153,174 @@ struct CarsTile: View {
         let vehicles = Cars.vehicles(hub)
         if vehicles.isEmpty {
             QuietTile(text: hub.hasLoaded ? "No cars connected yet" : "Waiting for the hub")
-        } else if size.width >= 2 && vehicles.count > 1 {
-            HStack(alignment: .top, spacing: 18) {
-                ForEach(vehicles) { vehicle in
-                    CarSummary(vehicle: vehicle, detailed: size.height >= 2, tires: size.height >= 2 && size.width >= 3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
         } else {
-            VStack(alignment: .leading, spacing: 12) {
+            // Cars side by side when the tile is wide, stacked when it's tall;
+            // each car gets an equal share of the space.
+            let sideBySide = size.width >= 2 && size.width >= size.height
+            let share = sideBySide ? size.height : max(1, size.height / vehicles.count)
+            let layout = sideBySide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            layout {
                 ForEach(vehicles) { vehicle in
-                    CarSummary(vehicle: vehicle, detailed: size.isExpanded && (vehicles.count == 1 || size.height >= 3), tires: size.isLarge && vehicles.count == 1)
+                    CarCard(vehicle: vehicle, rows: share, wide: !sideBySide && size.width >= 2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
         }
+    }
+}
+
+/// One car on the Garage tile. With more room it adds its photo, mileage,
+/// oil, tire pressures and when it last reported.
+struct CarCard: View {
+    @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
+    let vehicle: HubEntity
+    /// Board rows of height this car has.
+    let rows: Int
+    /// Room to put the photo beside the details.
+    var wide = false
+    @State private var picture: PlatformImage?
+
+    var body: some View {
+        let fuelPart = Cars.part(hub, vehicle, "fuel_remaining", "fuel_level")
+        let range = Cars.reading(Cars.part(hub, vehicle, "driving_range", "range_liquid"))
+        let warnings = Cars.warnings(hub, vehicle)
+        let showPhoto = rows >= 2 && picture != nil
+        let layout = wide && showPhoto
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        layout {
+            if showPhoto, let picture {
+                photo(picture)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: wide ? 220 : .infinity, maxHeight: .infinity)
+                    .frame(minHeight: 70)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(Cars.name(hub, vehicle))
+                        .font(.system(size: 16 * min(size.scale, 1.3), weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    if let lock = Cars.lockStatus(hub, vehicle) {
+                        Image(systemName: lock.locked ? "lock.fill" : "lock.open.fill")
+                            .foregroundStyle(lock.locked ? Theme.good : Theme.warm)
+                            .accessibilityLabel(lock.text)
+                    }
+                }
+                gap
+                FuelGauge(part: fuelPart, range: range)
+                gap
+                Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(rows >= 2 ? 2 : 1)
+                if !warnings.isEmpty {
+                    gap
+                    Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.alert)
+                        .lineLimit(2)
+                }
+                if rows >= 2 || size.isExpanded {
+                    gap
+                    HStack(spacing: 14) {
+                        if let odometer = Cars.reading(Cars.part(hub, vehicle, "odometer")) {
+                            Label(odometer, systemImage: "gauge.with.dots.needle.33percent")
+                        }
+                        if let oil = Cars.reading(Cars.part(hub, vehicle, "oil_life")) {
+                            Label("Oil \(oil)", systemImage: "drop.fill")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+                }
+                if rows >= 2 {
+                    let pressures = [("FL", "front_left_tire_pressure", "tire_pressure_front_left"),
+                                     ("FR", "front_right_tire_pressure", "tire_pressure_front_right"),
+                                     ("RL", "rear_left_tire_pressure", "tire_pressure_rear_left"),
+                                     ("RR", "rear_right_tire_pressure", "tire_pressure_rear_right")]
+                        .compactMap { tire in Cars.reading(Cars.part(hub, vehicle, tire.1, tire.2)).map { "\(tire.0) \($0)" } }
+                    if !pressures.isEmpty {
+                        gap
+                        Label(pressures.joined(separator: "  "), systemImage: "circle.circle")
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    if let updated = Cars.part(hub, vehicle, "last_info_update_at", "last_location_update_at"),
+                       let date = HubDate.parse(updated.state) {
+                        gap
+                        Text("Reported \(date.relativeText)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.secondary.opacity(0.8))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .task(id: vehicle.entityId) {
+            if let data = CarPictures.load(vehicle.entityId) { picture = PlatformImage(data: data) }
+        }
+    }
+
+    /// Space between lines that grows with the tile, so the lines spread out
+    /// evenly instead of bunching at the top.
+    private var gap: some View {
+        Spacer(minLength: 6).frame(maxHeight: rows >= 2 ? 22 : 10)
+    }
+
+    private func photo(_ image: PlatformImage) -> Image {
+        #if os(macOS)
+        Image(nsImage: image)
+        #else
+        Image(uiImage: image)
+        #endif
+    }
+}
+
+/// Fuel as a bar when the car reports a percentage, with the range beside it.
+struct FuelGauge: View {
+    let part: HubEntity?
+    let range: String?
+
+    var body: some View {
+        let percent = part.flatMap { $0["unit_of_measurement"]?.string == "%" ? Double($0.state) : nil }
+        HStack(spacing: 8) {
+            Image(systemName: "fuelpump.fill")
+                .font(.caption)
+                .foregroundStyle(Theme.secondary)
+            if let percent {
+                Capsule().fill(Color.white.opacity(0.1))
+                    .frame(height: 6)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { bar in
+                            Capsule()
+                                .fill(percent < 20 ? Theme.alert : Theme.accent)
+                                .frame(width: bar.size.width * min(max(percent / 100, 0), 1))
+                        }
+                    }
+                    .frame(maxWidth: 140)
+                Text("\(Int(percent.rounded()))%")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+            } else if let fuel = Cars.reading(part) {
+                Text(fuel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            }
+            if let range {
+                Text("· \(range)")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

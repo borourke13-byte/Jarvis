@@ -211,12 +211,31 @@ struct SprinklersTile: View {
                         .foregroundStyle(running.isEmpty ? Theme.secondary : Theme.accent)
                 }
                 // One mini tile per zone: its name and a drop that shows its state.
-                // A one-cell tile has room only for the drops; bigger tiles add names.
+                // A one-cell tile has room only for the drops; bigger tiles add
+                // names, and the zone tiles grow to fill the space evenly.
                 let small = !size.isExpanded
                 let columns = small ? 4 : max(2, size.width * 2)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-                    ForEach(zones) { zone in
-                        ZoneMiniTile(zone: zone, winterized: winter, showName: !small)
+                let rows = Int((Double(zones.count) / Double(columns)).rounded(.up))
+                let extras = size.height >= 2 ? Sprinklers.extras(hub).filter { !$0.isOffline }.prefix(size.width * 2) : []
+                GeometryReader { space in
+                    let reserved: CGFloat = extras.isEmpty ? 0 : 26
+                    let tileHeight = max(30, min(70, (space.size.height - reserved - CGFloat(rows - 1) * 6) / CGFloat(max(rows, 1))))
+                    VStack(alignment: .leading, spacing: 8) {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+                            ForEach(zones) { zone in
+                                ZoneMiniTile(zone: zone, winterized: winter, showName: !small, height: tileHeight)
+                            }
+                        }
+                        if !extras.isEmpty {
+                            HStack(spacing: 14) {
+                                ForEach(Array(extras)) { extra in
+                                    Text("\(Sprinklers.shortName(extra)): \(extra.state.capitalized)")
+                                        .lineLimit(1)
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondary)
+                        }
                     }
                 }
             }
@@ -230,16 +249,20 @@ struct ZoneMiniTile: View {
     let zone: HubEntity
     let winterized: Bool
     var showName = true
+    var height: CGFloat = 32
 
     var body: some View {
         let watering = zone.state == "on"
-        HStack(spacing: 6) {
-            if !showName { Spacer(minLength: 0) }
+        let big = height >= 50
+        let layout = big ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        layout {
+            if !showName || big { Spacer(minLength: 0) }
             ZoneDrop(watering: watering, winterized: winterized && !watering)
                 .frame(width: 22, height: 22)
+                .scaleEffect(big ? 1.2 : 1)
             if showName {
                 Text(Sprinklers.shortName(zone))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: big ? 12 : 11, weight: .semibold))
                     .foregroundStyle(watering ? Theme.text : Theme.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -247,7 +270,7 @@ struct ZoneMiniTile: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, minHeight: height)
         .background(watering ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
