@@ -128,6 +128,11 @@ struct CalendarScreen: View {
         let days = Dictionary(grouping: hub.upcomingEvents.filter { ($0.end ?? $0.start) > Date() }) { Calendar.current.startOfDay(for: $0.start) }
         if hub.list("calendar").isEmpty {
             WaitingNote(empty: "No calendars found in the hub.")
+        } else if hub.calendarsUnavailable {
+            NotConnectedNote(
+                title: "The hub can't reach the family calendar",
+                detail: "The hub reports the iCloud calendar as unavailable, so there are no events to show. Once it's reconnected on the hub, events come back here by themselves."
+            )
         } else if days.isEmpty {
             Panel { Text("Nothing in the next six weeks.").foregroundStyle(Theme.secondary) }
         }

@@ -40,6 +40,8 @@ final class HubStore {
     /// so the board never passes off old information as current.
     private(set) var lastHeardFrom: Date?
     private(set) var upcomingEvents: [CalendarEvent] = []
+    /// True when the hub has calendars but none of them could be read.
+    private(set) var calendarsUnavailable = false
     private(set) var forecast: [ForecastDay] = []
     private(set) var lastReply: String?
     /// Which connector made each entity (for example "tryfi"), and which
@@ -399,12 +401,14 @@ final class HubStore {
         let calendars = list("calendar").filter { platforms[$0.entityId] != "rainbird" }
         guard !calendars.isEmpty else {
             upcomingEvents = []
+            calendarsUnavailable = false
             return
         }
         // From the start of today, six weeks ahead: enough for a month view.
         let now = Calendar.current.startOfDay(for: Date())
         let end = Calendar.current.date(byAdding: .day, value: 42, to: now) ?? now.addingTimeInterval(42 * 24 * 3600)
         var events: [CalendarEvent] = []
+        var readable = 0
         // Temporary: what each calendar returned, without event titles.
         var check: [String] = ["calendar check \(Date()) start=\(HubDate.string(now)) end=\(HubDate.string(end))"]
         for calendar in calendars {
@@ -424,6 +428,7 @@ final class HubStore {
                 check.append("\(calendar.entityId) state=\(calendar.state) unreadable answer: \(String(decoding: data.prefix(200), as: UTF8.self))")
                 continue
             }
+            readable += 1
             var unparsed = 0
             for item in list {
                 let startText = item["start"]?["dateTime"]?.string ?? item["start"]?["date"]?.string
@@ -449,6 +454,7 @@ final class HubStore {
             }
         }
         upcomingEvents = events.sorted { $0.start < $1.start }
+        calendarsUnavailable = readable == 0
         check.append("total shown=\(upcomingEvents.count) calendars=\(calendars.count)")
         if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             let folder = base.appendingPathComponent("Jarvis", isDirectory: true)

@@ -426,6 +426,8 @@ struct CalendarTile: View {
     var body: some View {
         if hub.list("calendar").isEmpty {
             QuietTile(text: hub.hasLoaded ? "No calendars found" : "Waiting for the hub")
+        } else if hub.calendarsUnavailable {
+            QuietTile(text: "The hub can't reach the family calendar")
         } else if size.isLarge {
             CalendarMonth(events: hub.upcomingEvents, showTitles: size.width >= 3 || size.height >= 3)
         } else if size.isExpanded {
