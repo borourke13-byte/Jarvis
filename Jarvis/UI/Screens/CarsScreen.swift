@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Cars connected to the hub: the Ram through the community Uconnect
 /// connector, the Mercedes through the community MercedesME 2020 connector.
@@ -232,6 +233,7 @@ struct CarPanel: View {
     @Environment(HubStore.self) private var hub
     let vehicle: HubEntity
     @State private var picture: PlatformImage?
+    @State private var choosingPicture = false
     @State private var confirming: HubEntity?
 
     private func reading(_ suffixes: String...) -> String? {
@@ -285,11 +287,17 @@ struct CarPanel: View {
                         }
                     }
                     Spacer()
-                    if let picture {
-                        pictureView(picture)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: 220, maxHeight: 120)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if let picture {
+                            pictureView(picture)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 220, maxHeight: 120)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        Button(picture == nil ? "Add a picture…" : "Change picture…") { choosingPicture = true }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
                     }
                 }
 
@@ -356,6 +364,15 @@ struct CarPanel: View {
             Button("Cancel", role: .cancel) { confirming = nil }
         }
         .task(id: vehicle.entityId) { await loadPicture() }
+        .fileImporter(isPresented: $choosingPicture, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let allowed = url.startAccessingSecurityScopedResource()
+            defer { if allowed { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), let image = PlatformImage(data: data) {
+                CarPictures.save(data, for: vehicle.entityId)
+                picture = image
+            }
+        }
     }
 
     private func factView(_ title: String, _ value: String?, _ symbol: String) -> some View {
@@ -370,8 +387,12 @@ struct CarPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The car's picture from the hub's image entity, if it has one.
+    /// The picture chosen on this device, or else the hub's image of the car.
     private func loadPicture() async {
+        if let data = CarPictures.load(vehicle.entityId), let image = PlatformImage(data: data) {
+            picture = image
+            return
+        }
         guard let image = hub.siblings(of: vehicle).first(where: { $0.domain == "image" && $0.entityId.hasSuffix("_image") }),
               let link = image["entity_picture"]?.string,
               let parts = URLComponents(string: link) else { return }
@@ -386,5 +407,25 @@ struct CarPanel: View {
         #else
         return Image(uiImage: image)
         #endif
+    }
+}
+
+/// Pictures of the cars chosen on this device, kept in Application Support.
+enum CarPictures {
+    private static var folder: URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let url = base.appendingPathComponent("Jarvis/CarPictures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    static func save(_ data: Data, for id: String) {
+        guard let folder else { return }
+        try? data.write(to: folder.appendingPathComponent(id), options: .atomic)
+    }
+
+    static func load(_ id: String) -> Data? {
+        guard let folder else { return nil }
+        return try? Data(contentsOf: folder.appendingPathComponent(id))
     }
 }
