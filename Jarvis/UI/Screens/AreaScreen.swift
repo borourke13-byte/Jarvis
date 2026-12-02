@@ -65,6 +65,16 @@ struct WaitingNote: View {
 
 @MainActor
 enum Sprinklers {
+    /// The zone's name without the controller's name in front, such as
+    /// "Front yard" rather than "Rain Bird Controller Front yard".
+    static func shortName(_ zone: HubEntity) -> String {
+        var name = zone.name
+        for prefix in ["Rain Bird Controller ", "Rain Bird ", "Rainbird "] where name.hasPrefix(prefix) {
+            name = String(name.dropFirst(prefix.count))
+        }
+        return name.isEmpty ? zone.name : name
+    }
+
     /// Zone switches from the hub's Rain Bird connector.
     static func zones(_ hub: HubStore) -> [HubEntity] {
         hub.list("switch").filter(isZone(hub))
@@ -189,37 +199,95 @@ struct SprinklersTile: View {
             QuietTile(text: "Not connected yet")
         } else {
             let running = zones.filter { $0.state == "on" }
-            VStack(alignment: .leading, spacing: 10) {
-                // A sprinkler head for each zone; a running zone sprays water.
-                HStack(spacing: 2) {
-                    ForEach(zones.prefix(8 * max(1, size.width))) { zone in
-                        SprinklerHead(running: zone.state == "on", frozen: WinterLock.isOn(hub), size: 30 * size.scale)
-                    }
-                }
-                if WinterLock.isOn(hub) && running.isEmpty {
+            let winter = WinterLock.isOn(hub)
+            VStack(alignment: .leading, spacing: 8) {
+                if winter && running.isEmpty {
                     Label("Winterized", systemImage: "snowflake")
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.accent)
                 } else {
                     Text(running.isEmpty ? "All zones off" : "\(running.count) watering")
-                        .font(.headline)
-                        .foregroundStyle(Theme.text)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(running.isEmpty ? Theme.secondary : Theme.accent)
                 }
-                // A bigger tile lists the zones by name.
-                if size.isExpanded {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: max(1, size.width)), alignment: .leading, spacing: 6) {
-                        ForEach(zones.prefix(size.width * (size.height * 5 - 3))) { zone in
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(zone.state == "on" ? Theme.accent : Theme.secondary.opacity(0.4))
-                                    .frame(width: 7, height: 7)
-                                Text(zone.name)
-                                    .font(.caption)
-                                    .foregroundStyle(zone.state == "on" ? Theme.text : Theme.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
+                // One mini tile per zone: its name and a drop that shows its state.
+                let columns = max(2, size.width * 2)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+                    ForEach(zones) { zone in
+                        ZoneMiniTile(zone: zone, winterized: winter)
                     }
+                }
+            }
+        }
+    }
+}
+
+/// A zone as a small tile: a still drop when off, a drop with a red "no"
+/// sign while winterized, and falling water while it's watering.
+struct ZoneMiniTile: View {
+    let zone: HubEntity
+    let winterized: Bool
+
+    var body: some View {
+        let watering = zone.state == "on"
+        HStack(spacing: 6) {
+            ZoneDrop(watering: watering, winterized: winterized && !watering)
+                .frame(width: 22, height: 22)
+            Text(Sprinklers.shortName(zone))
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(watering ? Theme.text : Theme.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(watering ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(watering ? Theme.accent.opacity(0.6) : Theme.edge, lineWidth: 1))
+        .accessibilityElement()
+        .accessibilityLabel("\(zone.name), \(watering ? "watering" : (winterized ? "winterized" : "off"))")
+    }
+}
+
+struct ZoneDrop: View {
+    let watering: Bool
+    let winterized: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if watering && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { context in
+                let time = context.date.timeIntervalSinceReferenceDate
+                ZStack {
+                    // The drop bobs and little drops fall beneath it.
+                    Image(systemName: "drop.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Theme.accent)
+                        .offset(y: -3 + 2 * sin(time * 6))
+                    ForEach(0..<3, id: \.self) { index in
+                        let phase = (time * 1.4 + Double(index) / 3).truncatingRemainder(dividingBy: 1)
+                        Circle()
+                            .fill(Theme.accent.opacity(1 - phase))
+                            .frame(width: 3, height: 3)
+                            .offset(x: Double(index - 1) * 5, y: 4 + phase * 9)
+                    }
+                }
+            }
+        } else {
+            ZStack {
+                Image(systemName: watering ? "drop.fill" : "drop")
+                    .font(.system(size: 15))
+                    .foregroundStyle(watering ? Theme.accent : Theme.secondary.opacity(winterized ? 0.5 : 0.8))
+                if winterized {
+                    // A red "no" sign over the drop.
+                    Circle()
+                        .strokeBorder(Theme.alert, lineWidth: 2)
+                    Rectangle()
+                        .fill(Theme.alert)
+                        .frame(width: 2, height: 22)
+                        .rotationEffect(.degrees(-45))
                 }
             }
         }
