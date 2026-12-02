@@ -244,7 +244,11 @@ final class HubStore {
         // Every entity with its connector, name and the names of its details
         // (no values), to see what newly connected things offer.
         let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
-            "\(entity.entityId) | platform=\(platforms[entity.entityId] ?? "?") | name=\(entity.name) | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
+            let platform = platforms[entity.entityId] ?? "?"
+            // Car readings also get their value, to check how Jarvis shows them.
+            let showState = ["uconnect", "mbapi2020"].contains(platform) && ["sensor", "binary_sensor"].contains(entity.domain)
+                && !entity.entityId.hasSuffix("_car")
+            return "\(entity.entityId) | platform=\(platform) | name=\(entity.name)\(showState ? " | state=\(entity.state)" : "") | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
         }
         try? all.joined(separator: "\n").write(to: folder.appendingPathComponent("entity-check.txt"), atomically: true, encoding: .utf8)
     }
