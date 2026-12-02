@@ -90,16 +90,13 @@ enum Cars {
         return unit == "%" ? "\(value)%" : "\(value) \(unit)"
     }
 
-    /// Warnings the car reports: low fuel or fluids, tires, stolen vehicle,
-    /// and an open window on the Mercedes.
+    /// Warnings the car reports: low fuel or fluids, tires, stolen vehicle.
+    /// (The Mercedes window reading's codes aren't documented, so it isn't used.)
     static func warnings(_ hub: HubStore, _ vehicle: HubEntity) -> [String] {
         let siblings = hub.siblings(of: vehicle).filter { $0.domain == "binary_sensor" }
-        var result = siblings
+        let result = siblings
             .filter { entity in entity.state == "on" && ["warning", "low_fuel", "stolen"].contains { entity.entityId.contains($0) } }
             .map { partName(hub, vehicle, $0) }
-        if siblings.contains(where: { $0.entityId.hasSuffix("_windows_closed") && $0.state == "off" }) {
-            result.append("A window is open")
-        }
         return result.sorted()
     }
 
