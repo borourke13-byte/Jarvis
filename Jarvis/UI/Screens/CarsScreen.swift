@@ -61,9 +61,28 @@ enum Cars {
     static func reading(_ entity: HubEntity?) -> String? {
         guard let entity, !entity.isOffline, !entity.state.isEmpty else { return nil }
         let unit = entity["unit_of_measurement"]?.string ?? ""
+        if entity.state == "unknown" { return nil }
         let value: String
+        if entity.entityId.hasSuffix("_starter_battery_state") {
+            // MercedesME 2020 codes, from its README.
+            switch entity.state {
+            case "0": return "OK"
+            case "1": return "Partly charged"
+            case "2": return "Car not available"
+            case "3": return "Remote service off"
+            case "4": return "Car no longer available"
+            default: return entity.state
+            }
+        }
         if let number = Double(entity.state) {
-            value = number.rounded() == number ? String(Int(number)) : String(format: "%.1f", number)
+            // Whole numbers above 100 (odometer, range), otherwise one decimal
+            // only when it isn't .0 (12.6 V, but 36 psi).
+            let tenth = (number * 10).rounded() / 10
+            if abs(number) >= 100 || tenth.rounded() == tenth {
+                value = Int(number.rounded()).formatted(.number.grouping(.automatic))
+            } else {
+                value = tenth.formatted(.number.precision(.fractionLength(1)))
+            }
         } else {
             value = entity.state.capitalized
         }
@@ -89,8 +108,8 @@ enum Cars {
     }
 
     /// Locked or not, from a lock control if the hub has one, otherwise
-    /// from the Mercedes lock reading (0 unlocked, 1 locked from inside,
-    /// 2 locked, 3 partly unlocked).
+    /// from the Mercedes lock reading. Codes per the MercedesME 2020 README:
+    /// 0 unlocked, 1 locked from inside, 2 locked from outside, 3 partly unlocked.
     static func lockStatus(_ hub: HubStore, _ vehicle: HubEntity) -> (locked: Bool, text: String)? {
         if let lock = lock(hub, vehicle), !lock.isOffline {
             return (lock.state == "locked", lock.state.capitalized)
