@@ -865,37 +865,96 @@ private func eventTime(_ event: CalendarEvent) -> String {
     event.isAllDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened)
 }
 
+/// A tear-off calendar page: the month on a red band, today's date big.
+struct CalendarPage: View {
+    var date = Date()
+    var width: CGFloat = 70
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                .font(.system(size: width * 0.17, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, width * 0.05)
+                .background(Theme.alert)
+            Text(date.formatted(.dateTime.day()))
+                .font(.system(size: width * 0.46, weight: .bold, design: .rounded))
+                .foregroundStyle(Color(hex: 0x1C2632))
+                .minimumScaleFactor(0.6)
+                .padding(.top, width * 0.02)
+            Text(date.formatted(.dateTime.weekday(.wide)))
+                .font(.system(size: width * 0.13, weight: .semibold))
+                .foregroundStyle(Color(hex: 0x5E7186))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.bottom, width * 0.06)
+        }
+        .frame(width: width)
+        .background(Color(hex: 0xF2F5F8))
+        .clipShape(RoundedRectangle(cornerRadius: width * 0.14, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+        .accessibilityElement()
+        .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+    }
+}
+
 struct CalendarToday: View {
     let events: [CalendarEvent]
 
     var body: some View {
         let now = Date()
         let today = events.filter { Calendar.current.isDateInToday($0.start) && ($0.end ?? $0.start) > now }
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Today")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(Theme.alert)
-            if today.isEmpty {
-                Text("Nothing else today")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                if let next = events.first(where: { $0.start > now }) {
-                    Text("Next: \(next.summary), \(next.start.formatted(.dateTime.weekday(.wide))) \(eventTime(next))")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(2)
-                }
-            } else {
-                ForEach(today.prefix(3)) { event in
-                    EventLine(event: event)
-                }
-                if today.count > 3 {
-                    Text("and \(today.count - 3) more")
+        HStack(alignment: .top, spacing: 12) {
+            CalendarPage(width: 64)
+            VStack(alignment: .leading, spacing: 6) {
+                if today.isEmpty {
+                    Text("Nothing else today")
                         .font(.caption)
                         .foregroundStyle(Theme.secondary)
+                    if let next = events.first(where: { $0.start > now }) {
+                        EventBlock(event: next, showDay: true)
+                    }
+                } else {
+                    ForEach(today.prefix(2)) { event in
+                        EventBlock(event: event)
+                    }
+                    if today.count > 2 {
+                        Text("+\(today.count - 2) more")
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondary)
+                    }
                 }
             }
         }
+    }
+}
+
+/// An event as a colored block, the way a calendar app shows it.
+struct EventBlock: View {
+    let event: CalendarEvent
+    var showDay = false
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(event.summary)
+                    .font(.system(size: compact ? 10 : 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(compact ? 2 : 1)
+                Text((showDay ? event.start.formatted(.dateTime.weekday(.abbreviated)) + " " : "") + eventTime(event))
+                    .font(.system(size: compact ? 9 : 11))
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, compact ? 2 : 3)
+        .padding(.trailing, 4)
+        .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -919,6 +978,64 @@ struct EventLine: View {
 /// The next seven days, one line per event, grouped by day. Shows as many
 /// lines as the tile has room for, then says how many more there are.
 struct CalendarWeek: View {
+    @Environment(\.tileSize) private var size
+    let events: [CalendarEvent]
+
+    var body: some View {
+        if size.width >= 2 {
+            CalendarWeekColumns(events: events)
+        } else {
+            CalendarWeekList(events: events)
+        }
+    }
+}
+
+/// The next seven days side by side, like a week page in a calendar.
+struct CalendarWeekColumns: View {
+    @Environment(\.tileSize) private var size
+    let events: [CalendarEvent]
+
+    var body: some View {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: Date())
+        let now = Date()
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+        let room = max(1, size.height * 3 - 1)
+        HStack(alignment: .top, spacing: 0) {
+            ForEach(Array(days.enumerated()), id: \.element) { index, day in
+                let items = events.filter { calendar.isDate($0.start, inSameDayAs: day) && ($0.end ?? $0.start) > now }
+                let isToday = index == 0
+                VStack(spacing: 4) {
+                    Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(isToday ? Theme.alert : Theme.secondary)
+                    Text(day.formatted(.dateTime.day()))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(isToday ? .white : Theme.text)
+                        .frame(width: 26, height: 26)
+                        .background(isToday ? Theme.alert : Color.clear, in: Circle())
+                    ForEach(items.prefix(room)) { event in
+                        EventBlock(event: event, compact: true)
+                    }
+                    if items.count > room {
+                        Text("+\(items.count - room)")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .leading) {
+                    if index > 0 { Rectangle().fill(Theme.edge).frame(width: 1) }
+                }
+            }
+        }
+    }
+}
+
+/// The next seven days as a list grouped by day, for a narrow, tall tile.
+struct CalendarWeekList: View {
     @Environment(\.tileSize) private var size
     let events: [CalendarEvent]
 
@@ -1009,9 +1126,9 @@ struct CalendarMonth: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 ForEach(weeks, id: \.self) { week in
-                    HStack(alignment: .top, spacing: 3) {
+                    HStack(alignment: .top, spacing: 1) {
                         ForEach(week, id: \.self) { day in
                             dayCell(day,
                                     isToday: calendar.isDate(day, inSameDayAs: today),
@@ -1023,27 +1140,31 @@ struct CalendarMonth: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                 }
             }
+            .background(Theme.edge)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .frame(maxHeight: .infinity)
         }
     }
 
     private func dayCell(_ day: Date, isToday: Bool, isPast: Bool, startsMonth: Bool, items: [CalendarEvent]) -> some View {
-        VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(startsMonth ? day.formatted(.dateTime.month(.abbreviated).day()) : day.formatted(.dateTime.day()))
-                .font(.caption.weight(isToday || startsMonth ? .bold : .regular))
+                .font(.system(size: 11, weight: isToday || startsMonth ? .bold : .medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .foregroundStyle(isToday ? Theme.ground : (isPast ? Theme.secondary.opacity(0.5) : Theme.text))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
+                .foregroundStyle(isToday ? .white : (isPast ? Theme.secondary.opacity(0.5) : Theme.text))
+                .frame(minWidth: 18, minHeight: 18)
+                .padding(.horizontal, startsMonth ? 4 : 0)
                 .background(isToday ? Theme.alert : Color.clear, in: Capsule())
             if showTitles {
                 ForEach(items.prefix(2)) { event in
                     Text(event.summary)
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(Theme.accent)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.text)
                         .lineLimit(1)
+                        .padding(.horizontal, 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 3))
                 }
                 if items.count > 2 {
                     Text("+\(items.count - 2)")
@@ -1053,13 +1174,15 @@ struct CalendarMonth: View {
             } else if !items.isEmpty {
                 HStack(spacing: 2) {
                     ForEach(0..<min(items.count, 3), id: \.self) { _ in
-                        Circle().fill(Theme.accent).frame(width: 4, height: 4)
+                        Circle().fill(Theme.accent).frame(width: 5, height: 5)
                     }
                 }
+                .padding(.leading, 3)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.raised.opacity(isPast ? 0.15 : 0.35), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(3)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(isPast ? Color(hex: 0x111820) : Color(hex: 0x18212B))
     }
 }
 
