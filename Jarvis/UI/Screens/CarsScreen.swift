@@ -156,14 +156,14 @@ struct CarsTile: View {
         } else if size.width >= 2 && vehicles.count > 1 {
             HStack(alignment: .top, spacing: 18) {
                 ForEach(vehicles) { vehicle in
-                    CarSummary(vehicle: vehicle, detailed: size.height >= 2)
+                    CarSummary(vehicle: vehicle, detailed: size.height >= 2, tires: size.height >= 2 && size.width >= 3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(vehicles) { vehicle in
-                    CarSummary(vehicle: vehicle, detailed: size.isExpanded && vehicles.count == 1)
+                    CarSummary(vehicle: vehicle, detailed: size.isExpanded && (vehicles.count == 1 || size.height >= 3), tires: size.isLarge && vehicles.count == 1)
                 }
             }
         }
@@ -174,6 +174,7 @@ struct CarSummary: View {
     @Environment(HubStore.self) private var hub
     let vehicle: HubEntity
     var detailed = false
+    var tires = false
 
     var body: some View {
         let fuel = Cars.reading(Cars.part(hub, vehicle, "fuel_remaining", "fuel_level"))
@@ -215,6 +216,19 @@ struct CarSummary: View {
                 }
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
+            }
+            if tires {
+                let pressures = [("FL", "front_left_tire_pressure", "tire_pressure_front_left"),
+                                 ("FR", "front_right_tire_pressure", "tire_pressure_front_right"),
+                                 ("RL", "rear_left_tire_pressure", "tire_pressure_rear_left"),
+                                 ("RR", "rear_right_tire_pressure", "tire_pressure_rear_right")]
+                    .compactMap { tire in Cars.reading(Cars.part(hub, vehicle, tire.1, tire.2)).map { "\(tire.0) \($0)" } }
+                if !pressures.isEmpty {
+                    Label(pressures.joined(separator: "  "), systemImage: "circle.circle")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                }
             }
         }
     }

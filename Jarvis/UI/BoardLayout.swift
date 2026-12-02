@@ -176,6 +176,15 @@ struct TileSize: Equatable {
     var isExpanded: Bool { width > 1 || height > 1 }
     /// Big in both directions.
     var isLarge: Bool { (width >= 2 && height >= 2) }
+    /// How much to enlarge the main numbers and pictures: grows with the
+    /// tile's smaller side, so a wide but short tile keeps its type size.
+    var scale: CGFloat {
+        switch min(width, height) {
+        case ...1: return 1
+        case 2: return 1.35
+        default: return 1.65
+        }
+    }
 }
 
 private struct TileSizeKey: EnvironmentKey {

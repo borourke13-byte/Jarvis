@@ -181,6 +181,7 @@ struct SprinklersScreen: View {
 
 struct SprinklersTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         let zones = Sprinklers.zones(hub)
@@ -203,6 +204,22 @@ struct SprinklersTile: View {
                     Text(running.isEmpty ? "All zones off" : "\(running.count) watering")
                         .font(.headline)
                         .foregroundStyle(Theme.text)
+                }
+                // A bigger tile lists the zones by name.
+                if size.isExpanded {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: max(1, size.width)), alignment: .leading, spacing: 6) {
+                        ForEach(zones.prefix(size.width * (size.height * 5 - 3))) { zone in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(zone.state == "on" ? Theme.accent : Theme.secondary.opacity(0.4))
+                                    .frame(width: 7, height: 7)
+                                Text(zone.name)
+                                    .font(.caption)
+                                    .foregroundStyle(zone.state == "on" ? Theme.text : Theme.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
                 }
             }
         }

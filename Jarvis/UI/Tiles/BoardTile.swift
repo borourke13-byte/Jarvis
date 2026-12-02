@@ -1,4 +1,5 @@
 import SwiftUI
+import MapKit
 
 /// One tile on the board. Tapping the tile opens the area's full screen;
 /// buttons inside the tile act directly.
@@ -144,31 +145,68 @@ struct ClimateTile: View {
         if let thermostat = hub.list("climate").first {
             let target = ClimateControl.target(thermostat)
             let heating = thermostat["hvac_action"]?.string == "heating"
-            VStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    TileStepButton(symbol: "minus", label: "Lower the set point", filled: false) {
-                        ClimateControl.nudge(hub, thermostat, by: -1)
+            let details = size.height >= 2 || size.width >= 2
+            GeometryReader { space in
+                let buttonSize: CGFloat = 44 * min(size.scale, 1.3)
+                let textRoom: CGFloat = details && size.width < 2 ? 46 : 0
+                let dial = max(80, min(space.size.height - textRoom, space.size.width - buttonSize * 2 - 24, 300))
+                let layout = size.width >= 2 && size.height == 1
+                    ? AnyLayout(HStackLayout(spacing: 18))
+                    : AnyLayout(VStackLayout(spacing: 8))
+                layout {
+                    HStack(spacing: 6) {
+                        TileStepButton(symbol: "minus", label: "Lower the set point", filled: false, size: buttonSize) {
+                            ClimateControl.nudge(hub, thermostat, by: -1)
+                        }
+                        Spacer(minLength: 0)
+                        SetPointDial(target: target, current: thermostat["current_temperature"]?.double,
+                                     color: heating ? Theme.warm : Theme.accent)
+                            .frame(width: dial, height: dial)
+                        Spacer(minLength: 0)
+                        TileStepButton(symbol: "plus", label: "Raise the set point", filled: true, size: buttonSize) {
+                            ClimateControl.nudge(hub, thermostat, by: 1)
+                        }
                     }
-                    Spacer(minLength: 0)
-                    SetPointDial(target: target, current: thermostat["current_temperature"]?.double,
-                                 color: heating ? Theme.warm : Theme.accent)
-                        .frame(width: size.height >= 2 ? 132 : 104, height: size.height >= 2 ? 132 : 104)
-                    Spacer(minLength: 0)
-                    TileStepButton(symbol: "plus", label: "Raise the set point", filled: true) {
-                        ClimateControl.nudge(hub, thermostat, by: 1)
+                    .frame(maxWidth: size.width >= 2 && size.height == 1 ? dial + buttonSize * 2 + 40 : .infinity)
+                    .disabled(thermostat.isOffline || target == nil)
+                    if details {
+                        ClimateDetails(thermostat: thermostat)
                     }
                 }
-                .disabled(thermostat.isOffline || target == nil)
-                if thermostat.isOffline { OfflineBadge() }
-                if size.height >= 2 {
-                    Text(ClimateText.mode(thermostat) + (ClimateText.target(thermostat).isEmpty ? "" : " · " + ClimateText.target(thermostat)))
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.secondary)
-                }
+                .frame(width: space.size.width, height: space.size.height)
             }
             .frame(maxHeight: .infinity)
         } else {
             QuietTile(text: hub.hasLoaded ? "No thermostat found" : "Waiting for the hub")
+        }
+    }
+}
+
+/// The extra lines a bigger Climate tile shows: mode, set point, humidity
+/// and comfort setting.
+struct ClimateDetails: View {
+    let thermostat: HubEntity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if thermostat.isOffline { OfflineBadge() }
+            Text(ClimateText.mode(thermostat))
+                .font(.headline)
+                .foregroundStyle(Theme.text)
+            HStack(spacing: 12) {
+                if !ClimateText.target(thermostat).isEmpty {
+                    Text(ClimateText.target(thermostat))
+                }
+                if let humidity = thermostat["current_humidity"]?.double {
+                    Label("\(Int(humidity))%", systemImage: "humidity")
+                }
+                if let preset = thermostat["preset_mode"]?.string, !preset.isEmpty, preset != "none" {
+                    Text(preset.capitalized)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+            .lineLimit(1)
         }
     }
 }
@@ -219,14 +257,18 @@ struct SetPointDial: View {
                 .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 .rotationEffect(.degrees(135))
                 .shadow(color: color, radius: 6)
-            VStack(spacing: 0) {
-                Text(formatTemperature(target))
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .foregroundStyle(Theme.text)
-                    .minimumScaleFactor(0.6)
-                Text("inside \(formatTemperature(current))")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondary)
+            GeometryReader { space in
+                let side = min(space.size.width, space.size.height)
+                VStack(spacing: 0) {
+                    Text(formatTemperature(target))
+                        .font(.system(size: side * 0.3, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.text)
+                        .minimumScaleFactor(0.6)
+                    Text("inside \(formatTemperature(current))")
+                        .font(.system(size: max(11, side * 0.1)))
+                        .foregroundStyle(Theme.secondary)
+                }
+                .frame(width: space.size.width, height: space.size.height)
             }
         }
         .padding(5)
@@ -315,15 +357,16 @@ enum ClimateText {
 
 struct SecurityTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         if let alarm = hub.list("alarm_control_panel").first {
             HStack(spacing: 14) {
                 Image(systemName: alarm.state.hasPrefix("armed") ? "lock.shield.fill" : "shield")
-                    .font(.system(size: 44))
+                    .font(.system(size: 44 * size.scale))
                     .foregroundStyle(alarm.state.hasPrefix("armed") ? Theme.good : Theme.secondary)
                 Text(AlarmText.state(alarm.state))
-                    .font(.title3.weight(.semibold))
+                    .font(.system(size: 20 * size.scale, weight: .semibold))
                     .foregroundStyle(Theme.text)
             }
         } else {
@@ -471,14 +514,30 @@ struct WeatherTile: View {
             HStack(spacing: 14) {
                 Image(systemName: WeatherText.symbol(weather.state))
                     .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 40))
+                    .font(.system(size: 40 * size.scale))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(formatTemperature(weather["temperature"]?.double))
-                        .font(.system(size: 34, weight: .semibold, design: .rounded))
+                        .font(.system(size: 34 * size.scale, weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.text)
                     Text(WeatherText.condition(weather.state))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
+                    if size.isExpanded {
+                        HStack(spacing: 10) {
+                            if let feels = weather["apparent_temperature"]?.double {
+                                Text("Feels \(formatTemperature(feels))")
+                            }
+                            if let wind = weather["wind_speed"]?.double {
+                                Label("\(Int(wind.rounded())) \(weather["wind_speed_unit"]?.string ?? "")", systemImage: "wind")
+                            }
+                            if let humidity = weather["humidity"]?.double {
+                                Label("\(Int(humidity))%", systemImage: "humidity")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                    }
                 }
             }
     }
@@ -975,6 +1034,7 @@ struct CalendarMonth: View {
 
 struct FamilyTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
 
     var body: some View {
         let people = FamilyList.people(hub)
@@ -982,15 +1042,58 @@ struct FamilyTile: View {
         if people.isEmpty && pets.isEmpty {
             QuietTile(text: hub.hasLoaded ? "No family members found" : "Waiting for the hub")
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(people.prefix(pets.isEmpty ? 4 : 3)) { person in
-                    FamilyRow(entity: person, isPet: false)
+            let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
+            // A big tile gets a map beside or above the list.
+            let showMap = size.isLarge && !located.isEmpty
+            let layout = size.width >= 3
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            layout {
+                if showMap {
+                    FamilyMiniMap(people: people, pets: pets, located: located)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minHeight: 120)
                 }
-                ForEach(pets.prefix(1)) { pet in
-                    FamilyRow(entity: pet, isPet: true)
+                VStack(alignment: .leading, spacing: 8) {
+                    let room = showMap && size.width < 3 ? 4 : max(4, size.height * 4)
+                    ForEach(people.prefix(max(1, room - min(pets.count, 1)))) { person in
+                        FamilyRow(entity: person, isPet: false)
+                    }
+                    ForEach(pets.prefix(size.isExpanded ? pets.count : 1)) { pet in
+                        FamilyRow(entity: pet, isPet: true)
+                    }
+                }
+                .frame(maxWidth: size.width >= 3 ? 320 : .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// A small map of where everyone is, for a big Family tile.
+struct FamilyMiniMap: View {
+    let people: [HubEntity]
+    let pets: [HubEntity]
+    let located: [HubEntity]
+
+    var body: some View {
+        Map(initialPosition: .region(FamilyList.mapRegion(located)), interactionModes: []) {
+            ForEach(located) { entity in
+                let isPet = pets.contains(entity)
+                Annotation(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity), coordinate: CLLocationCoordinate2D(
+                    latitude: entity["latitude"]?.double ?? 0,
+                    longitude: entity["longitude"]?.double ?? 0
+                )) {
+                    Circle()
+                        .fill(isPet ? Theme.warm : Theme.accent)
+                        .frame(width: 14, height: 14)
+                        .overlay(Circle().stroke(.white, lineWidth: 2))
                 }
             }
         }
+        // Fits everyone again whenever someone moves.
+        .id(located.map { "\($0["latitude"]?.double ?? 0),\($0["longitude"]?.double ?? 0)" }.joined())
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .allowsHitTesting(false)
     }
 }
 
