@@ -1,8 +1,9 @@
 import SwiftUI
 import ImageIO
 
-/// The National Weather Service's animated radar loop for the station that
-/// covers Powell (KILN, Wilmington, Ohio), refreshed every five minutes.
+/// The National Weather Service's animated radar loop from KILN, the radar of
+/// the Wilmington, Ohio office that serves Delaware County. The radar sits
+/// about 60 miles southwest of Powell. Refreshed every five minutes.
 struct RadarLoop: View {
     static let station = "KILN"
     static let url = URL(string: "https://radar.weather.gov/ridge/standard/\(station)_loop.gif")!
@@ -37,7 +38,7 @@ struct RadarLoop: View {
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .accessibilityLabel("Animated weather radar for central Ohio")
-            Text("National Weather Service radar, \(Self.station) Wilmington, Ohio. Powell is north of Columbus on the map." + (loadedAt.map { " Updated \($0.relativeText)." } ?? ""))
+            Text("National Weather Service radar \(Self.station), near Wilmington, Ohio, about 60 miles southwest of Powell. Powell is just north of Columbus on the map." + (loadedAt.map { " Updated \($0.relativeText)." } ?? ""))
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
         }
