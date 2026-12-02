@@ -1,51 +1,114 @@
 import SwiftUI
 
-/// Cars connected to the hub. The Ram comes through the community Uconnect
-/// connector; its entities share one hub device, found from its location tracker.
+/// Cars connected to the hub: the Ram through the community Uconnect
+/// connector, the Mercedes through the community MercedesME 2020 connector.
+/// Each car is one hub device; Jarvis keeps one of its entities as the car
+/// and finds the rest as that entity's siblings.
 @MainActor
 enum Cars {
     /// Connectors that bring in cars.
-    static let platforms = ["uconnect"]
+    static let platforms = ["uconnect", "mbapi2020"]
 
     static func vehicles(_ hub: HubStore) -> [HubEntity] {
-        platforms.flatMap { hub.list(platform: $0, domain: "device_tracker") }
+        var result: [HubEntity] = []
+        for platform in platforms {
+            let all = hub.list(platform: platform)
+            let devices = Set(all.compactMap { hub.deviceIds[$0.entityId] })
+            for device in devices.sorted() {
+                let parts = all.filter { hub.deviceIds[$0.entityId] == device }
+                if let anchor = parts.first(where: { $0.domain == "device_tracker" })
+                    ?? parts.first(where: { $0.domain == "sensor" && $0.entityId.hasSuffix("_car") })
+                    ?? parts.first {
+                    result.append(anchor)
+                }
+            }
+        }
+        return result
     }
 
-    /// "Ram 1500 Location" reads as "Ram 1500".
-    static func name(_ vehicle: HubEntity) -> String {
+    static func platform(_ hub: HubStore, _ vehicle: HubEntity) -> String {
+        hub.platforms[vehicle.entityId] ?? ""
+    }
+
+    static func name(_ hub: HubStore, _ vehicle: HubEntity) -> String {
+        if platform(hub, vehicle) == "mbapi2020" { return "GLE 450" }
         let name = vehicle.name
         if name.hasSuffix(" Location") { return String(name.dropLast(" Location".count)) }
         return name
     }
 
-    /// The vehicle's entity whose id ends with the given words, such as "oil_life".
-    static func part(_ hub: HubStore, _ vehicle: HubEntity, _ suffix: String, domain: String = "sensor") -> HubEntity? {
-        hub.siblings(of: vehicle).first { $0.domain == domain && $0.entityId.hasSuffix(suffix) }
+    /// A part's own name, without the car name or the VIN the hub puts first.
+    static func partName(_ hub: HubStore, _ vehicle: HubEntity, _ part: HubEntity) -> String {
+        var words = part.name.split(separator: " ").map(String.init)
+        if let first = words.first, first.count == 17, first.allSatisfy({ $0.isLetter || $0.isNumber }) {
+            words.removeFirst()
+        }
+        let text = words.joined(separator: " ")
+        let prefix = name(hub, vehicle) + " "
+        return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+    }
+
+    /// The car's entity whose id ends with one of the given words. Each
+    /// connector names things its own way, so callers list both.
+    static func part(_ hub: HubStore, _ vehicle: HubEntity, _ suffixes: String..., domain: String = "sensor") -> HubEntity? {
+        let siblings = [vehicle] + hub.siblings(of: vehicle)
+        for suffix in suffixes {
+            if let match = siblings.first(where: { $0.domain == domain && $0.entityId.hasSuffix(suffix) }) { return match }
+        }
+        return nil
     }
 
     static func reading(_ entity: HubEntity?) -> String? {
-        guard let entity, !entity.isOffline else { return nil }
+        guard let entity, !entity.isOffline, !entity.state.isEmpty else { return nil }
         let unit = entity["unit_of_measurement"]?.string ?? ""
         let value: String
         if let number = Double(entity.state) {
             value = number.rounded() == number ? String(Int(number)) : String(format: "%.1f", number)
         } else {
-            value = entity.state
+            value = entity.state.capitalized
         }
         if unit.isEmpty { return value }
         return unit == "%" ? "\(value)%" : "\(value) \(unit)"
     }
 
-    /// Warnings the truck reports: low fuel, tires, stolen-vehicle status.
+    /// Warnings the car reports: low fuel or fluids, tires, stolen vehicle,
+    /// and an open window on the Mercedes.
     static func warnings(_ hub: HubStore, _ vehicle: HubEntity) -> [String] {
-        hub.siblings(of: vehicle)
-            .filter { $0.domain == "binary_sensor" && $0.state == "on" }
-            .map { $0.name.replacingOccurrences(of: name(vehicle) + " ", with: "") }
-            .sorted()
+        let siblings = hub.siblings(of: vehicle).filter { $0.domain == "binary_sensor" }
+        var result = siblings
+            .filter { entity in entity.state == "on" && ["warning", "low_fuel", "stolen"].contains { entity.entityId.contains($0) } }
+            .map { partName(hub, vehicle, $0) }
+        if siblings.contains(where: { $0.entityId.hasSuffix("_windows_closed") && $0.state == "off" }) {
+            result.append("A window is open")
+        }
+        return result.sorted()
     }
 
     static func lock(_ hub: HubStore, _ vehicle: HubEntity) -> HubEntity? {
         hub.siblings(of: vehicle).first { $0.domain == "lock" }
+    }
+
+    /// Locked or not, from a lock control if the hub has one, otherwise
+    /// from the Mercedes lock reading (0 unlocked, 1 locked from inside,
+    /// 2 locked, 3 partly unlocked).
+    static func lockStatus(_ hub: HubStore, _ vehicle: HubEntity) -> (locked: Bool, text: String)? {
+        if let lock = lock(hub, vehicle), !lock.isOffline {
+            return (lock.state == "locked", lock.state.capitalized)
+        }
+        guard let sensor = part(hub, vehicle, "_lock"), !sensor.isOffline else { return nil }
+        switch sensor.state {
+        case "0": return (false, "Unlocked")
+        case "1": return (true, "Locked from inside")
+        case "2": return (true, "Locked")
+        case "3": return (false, "Partly unlocked")
+        default: return nil
+        }
+    }
+
+    /// The car's location, when the connector reports one.
+    static func whereabouts(_ hub: HubStore, _ vehicle: HubEntity) -> String? {
+        guard vehicle.domain == "device_tracker" else { return nil }
+        return FamilyPlaces.shared.whereabouts(vehicle, name: name(hub, vehicle))
     }
 
     /// Remote commands the connector offers as buttons (horn, lights, and so on).
@@ -63,10 +126,17 @@ struct CarsTile: View {
         let vehicles = Cars.vehicles(hub)
         if vehicles.isEmpty {
             QuietTile(text: hub.hasLoaded ? "No cars connected yet" : "Waiting for the hub")
+        } else if size.width >= 2 && vehicles.count > 1 {
+            HStack(alignment: .top, spacing: 18) {
+                ForEach(vehicles) { vehicle in
+                    CarSummary(vehicle: vehicle, detailed: size.height >= 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(vehicles.prefix(size.height >= 2 ? 2 : 1)) { vehicle in
-                    CarSummary(vehicle: vehicle, detailed: size.isExpanded)
+                ForEach(vehicles) { vehicle in
+                    CarSummary(vehicle: vehicle, detailed: size.isExpanded && vehicles.count == 1)
                 }
             }
         }
@@ -79,27 +149,30 @@ struct CarSummary: View {
     var detailed = false
 
     var body: some View {
-        let fuel = Cars.reading(Cars.part(hub, vehicle, "fuel_remaining"))
-        let range = Cars.reading(Cars.part(hub, vehicle, "driving_range"))
+        let fuel = Cars.reading(Cars.part(hub, vehicle, "fuel_remaining", "fuel_level"))
+        let range = Cars.reading(Cars.part(hub, vehicle, "driving_range", "range_liquid"))
         let warnings = Cars.warnings(hub, vehicle)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
-                Text(Cars.name(vehicle)).font(.headline).foregroundStyle(Theme.text)
-                if let lock = Cars.lock(hub, vehicle) {
-                    Image(systemName: lock.state == "locked" ? "lock.fill" : "lock.open.fill")
-                        .foregroundStyle(lock.state == "locked" ? Theme.good : Theme.warm)
+                Text(Cars.name(hub, vehicle)).font(.headline).foregroundStyle(Theme.text)
+                if let lock = Cars.lockStatus(hub, vehicle) {
+                    Image(systemName: lock.locked ? "lock.fill" : "lock.open.fill")
+                        .foregroundStyle(lock.locked ? Theme.good : Theme.warm)
+                        .accessibilityLabel(lock.text)
                 }
             }
-            HStack(spacing: 16) {
+            HStack(spacing: 14) {
                 if let fuel { Label(fuel, systemImage: "fuelpump.fill") }
                 if let range { Label(range, systemImage: "road.lanes") }
             }
             .font(.subheadline)
             .foregroundStyle(Theme.text)
-            Text(FamilyPlaces.shared.whereabouts(vehicle, name: Cars.name(vehicle)))
-                .font(.subheadline)
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
+            if let place = Cars.whereabouts(hub, vehicle) {
+                Text(place)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
             if !warnings.isEmpty {
                 Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.semibold))
@@ -107,7 +180,7 @@ struct CarSummary: View {
                     .lineLimit(2)
             }
             if detailed {
-                HStack(spacing: 16) {
+                HStack(spacing: 14) {
                     if let odometer = Cars.reading(Cars.part(hub, vehicle, "odometer")) {
                         Label(odometer, systemImage: "gauge.with.dots.needle.33percent")
                     }
@@ -136,12 +209,6 @@ struct CarsScreen: View {
         ForEach(vehicles) { vehicle in
             CarPanel(vehicle: vehicle)
         }
-        if !vehicles.isEmpty {
-            NotConnectedNote(
-                title: "The Mercedes isn't connected yet",
-                detail: "It can be added once Mercedes me connect is active."
-            )
-        }
     }
 }
 
@@ -151,21 +218,52 @@ struct CarPanel: View {
     @State private var picture: PlatformImage?
     @State private var confirming: HubEntity?
 
+    private func reading(_ suffixes: String...) -> String? {
+        let siblings = [vehicle] + hub.siblings(of: vehicle)
+        for suffix in suffixes {
+            if let match = siblings.first(where: { $0.domain == "sensor" && $0.entityId.hasSuffix(suffix) }) {
+                return Cars.reading(match)
+            }
+        }
+        return nil
+    }
+
     var body: some View {
-        let parts = { (suffix: String) in Cars.reading(Cars.part(hub, vehicle, suffix)) }
+        let name = Cars.name(hub, vehicle)
         let health = Cars.part(hub, vehicle, "health_report")
         let lock = Cars.lock(hub, vehicle)
+        let lockStatus = Cars.lockStatus(hub, vehicle)
         let commands = Cars.commands(hub, vehicle)
+        let facts: [(String, String?, String)] = [
+            ("Fuel", reading("fuel_remaining", "fuel_level"), "fuelpump.fill"),
+            ("Range", reading("driving_range", "range_liquid"), "road.lanes"),
+            ("Odometer", reading("odometer"), "gauge.with.dots.needle.33percent"),
+            ("Oil life", reading("oil_life"), "drop.fill"),
+            ("Battery", reading("12v_battery", "starter_battery_state"), "minus.plus.batteryblock"),
+            ("Doors", lockStatus?.text, "lock"),
+            ("Service due", health?["daysToService"]?.double.map { "in \(Int($0)) days" }, "wrench.and.screwdriver"),
+        ]
+        let tires: [(String, String?)] = [
+            ("Front left", reading("front_left_tire_pressure", "tire_pressure_front_left")),
+            ("Front right", reading("front_right_tire_pressure", "tire_pressure_front_right")),
+            ("Rear left", reading("rear_left_tire_pressure", "tire_pressure_rear_left")),
+            ("Rear right", reading("rear_right_tire_pressure", "tire_pressure_rear_right")),
+        ]
         Panel(padding: 20) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(Cars.name(vehicle)).font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
-                        Text(FamilyPlaces.shared.whereabouts(vehicle, name: Cars.name(vehicle)))
-                            .foregroundStyle(Theme.secondary)
+                        Text(name).font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
+                        if let place = Cars.whereabouts(hub, vehicle) {
+                            Text(place).foregroundStyle(Theme.secondary)
+                        } else {
+                            Text("This car doesn't report its location to the hub.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondary)
+                        }
                         if let updated = Cars.part(hub, vehicle, "last_info_update_at"),
                            let date = HubDate.parse(updated.state) {
-                            Text("Truck last reported \(date.relativeText)")
+                            Text("Last reported \(date.relativeText)")
                                 .font(.caption)
                                 .foregroundStyle(Theme.secondary.opacity(0.8))
                         }
@@ -187,22 +285,18 @@ struct CarPanel: View {
                 }
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], alignment: .leading, spacing: 12) {
-                    fact("Fuel", parts("fuel_remaining"), "fuelpump.fill")
-                    fact("Range", parts("driving_range"), "road.lanes")
-                    fact("Odometer", parts("odometer"), "gauge.with.dots.needle.33percent")
-                    fact("Oil life", parts("oil_life"), "drop.fill")
-                    fact("12-volt battery", parts("12v_battery"), "minus.plus.batteryblock")
-                    if let health, let days = health["daysToService"]?.double {
-                        fact("Service due", "in \(Int(days)) days", "wrench.and.screwdriver")
+                    ForEach(facts.filter { $0.1 != nil }, id: \.0) { fact in
+                        factView(fact.0, fact.1, fact.2)
                     }
                 }
 
-                SectionTitle(text: "Tires")
-                HStack(spacing: 12) {
-                    fact("Front left", parts("front_left_tire_pressure"), "circle.circle")
-                    fact("Front right", parts("front_right_tire_pressure"), "circle.circle")
-                    fact("Rear left", parts("rear_left_tire_pressure"), "circle.circle")
-                    fact("Rear right", parts("rear_right_tire_pressure"), "circle.circle")
+                if tires.contains(where: { $0.1 != nil }) {
+                    SectionTitle(text: "Tires")
+                    HStack(spacing: 12) {
+                        ForEach(tires, id: \.0) { tire in
+                            factView(tire.0, tire.1, "circle.circle")
+                        }
+                    }
                 }
 
                 if let lock {
@@ -213,7 +307,6 @@ struct CarPanel: View {
                         Button {
                             Task { await hub.call("lock", "unlock", entity: lock.entityId) }
                         } label: { Label("Unlock", systemImage: "lock.open.fill") }
-                        Text(lock.state.capitalized).foregroundStyle(Theme.secondary)
                     }
                     .buttonStyle(.bordered)
                     .disabled(lock.isOffline)
@@ -221,7 +314,7 @@ struct CarPanel: View {
                 if !commands.isEmpty {
                     HStack(spacing: 12) {
                         ForEach(commands) { command in
-                            Button(command.name.replacingOccurrences(of: Cars.name(vehicle) + " ", with: "")) {
+                            Button(Cars.partName(hub, vehicle, command)) {
                                 confirming = command
                             }
                             .buttonStyle(.bordered)
@@ -229,13 +322,13 @@ struct CarPanel: View {
                     }
                 }
                 if lock == nil && commands.isEmpty {
-                    Text("Lock, unlock and other remote controls aren't offered by the hub for this truck yet, so this is view only.")
+                    Text("Lock, unlock and other remote controls aren't offered by the hub for this car yet, so this is view only.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
                 }
             }
         }
-        .confirmationDialog(confirming.map { "Send \"\($0.name)\" to the truck?" } ?? "",
+        .confirmationDialog(confirming.map { "Send \"\(Cars.partName(hub, vehicle, $0))\" to the \(name)?" } ?? "",
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible) {
             Button("Send") {
@@ -249,7 +342,7 @@ struct CarPanel: View {
         .task(id: vehicle.entityId) { await loadPicture() }
     }
 
-    private func fact(_ title: String, _ value: String?, _ symbol: String) -> some View {
+    private func factView(_ title: String, _ value: String?, _ symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Label(title, systemImage: symbol)
                 .font(.caption)
@@ -261,7 +354,7 @@ struct CarPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The truck's picture from the hub's image entity.
+    /// The car's picture from the hub's image entity, if it has one.
     private func loadPicture() async {
         guard let image = hub.siblings(of: vehicle).first(where: { $0.domain == "image" && $0.entityId.hasSuffix("_image") }),
               let link = image["entity_picture"]?.string,
