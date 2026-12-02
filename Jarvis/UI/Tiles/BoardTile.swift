@@ -52,7 +52,7 @@ struct BoardTile: View {
         case .calendar: CalendarTile()
         case .cars: CarsTile()
         case .family: FamilyTile()
-        case .news: QuietTile(text: "News source not chosen yet")
+        case .news: NewsTile()
         case .more: QuietTile(text: "Decided later")
         }
     }

@@ -35,11 +35,7 @@ struct AreaScreen: View {
         case .calendar: CalendarScreen()
         case .cars: CarsScreen()
         case .family: FamilyScreen()
-        case .news:
-            NotConnectedNote(
-                title: "No news source chosen yet",
-                detail: "National headlines, Columbus news, business and markets, and severe weather alerts will appear here once a source is picked."
-            )
+        case .news: NewsScreen()
         case .more:
             NotConnectedNote(
                 title: "Garage door, fridge and stove",
