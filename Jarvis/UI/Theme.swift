@@ -48,7 +48,7 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         case .sprinklers: return "Sprinklers"
         case .calendar: return "Family calendar"
         case .cars: return "Garage"
-        case .family: return "Family and dog"
+        case .family: return "Family"
         }
     }
 

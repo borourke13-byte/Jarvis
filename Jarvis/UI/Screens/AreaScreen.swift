@@ -190,10 +190,10 @@ struct SprinklersTile: View {
         } else {
             let running = zones.filter { $0.state == "on" }
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    ForEach(zones.prefix(8)) { zone in
-                        Image(systemName: zone.state == "on" ? "drop.fill" : "drop")
-                            .foregroundStyle(zone.state == "on" ? Theme.accent : Theme.secondary.opacity(0.6))
+                // A sprinkler head for each zone; a running zone sprays water.
+                HStack(spacing: 2) {
+                    ForEach(zones.prefix(8 * max(1, size.width))) { zone in
+                        SprinklerHead(running: zone.state == "on", frozen: WinterLock.isOn(hub), size: 30 * size.scale)
                     }
                 }
                 if WinterLock.isOn(hub) && running.isEmpty {

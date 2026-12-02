@@ -41,6 +41,9 @@ struct BoardTile: View {
         .background {
             ZStack(alignment: .topTrailing) {
                 Theme.tile
+                if area == .weather, let weather = hub.list("weather").first {
+                    WeatherBackdrop(condition: weather.state)
+                }
                 // A soft light in the tile's corner while it's active.
                 if let glow {
                     Circle()
@@ -175,9 +178,36 @@ struct ClimateTile: View {
                 }
                 .frame(width: space.size.width, height: space.size.height)
             }
+            .overlay(alignment: .bottomLeading) {
+                ClimateActivity(thermostat: thermostat, size: 18 * size.scale)
+            }
             .frame(maxHeight: .infinity)
         } else {
             QuietTile(text: hub.hasLoaded ? "No thermostat found" : "Waiting for the hub")
+        }
+    }
+}
+
+/// What the furnace is doing, as moving pictures: a turning fan while the fan
+/// runs, a flickering flame while heating, a snowflake while cooling.
+struct ClimateActivity: View {
+    let thermostat: HubEntity
+    var size: CGFloat = 18
+
+    var body: some View {
+        let action = thermostat["hvac_action"]?.string ?? ""
+        // The ecobee reports its fan separately; heating and cooling run it too.
+        let fanRunning = thermostat["fan"]?.string == "on" || ["heating", "cooling", "fan"].contains(action)
+        HStack(spacing: 8) {
+            SpinningFan(running: fanRunning, size: size)
+            if action == "heating" {
+                FlickerFlame(burning: true, size: size)
+            } else if action == "cooling" {
+                Image(systemName: "snowflake")
+                    .font(.system(size: size))
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityLabel("Cooling")
+            }
         }
     }
 }
@@ -604,7 +634,7 @@ struct CamerasTile: View {
                     }
                     if live && canGoLive {
                         HStack(spacing: 6) {
-                            Circle().fill(Theme.alert).frame(width: 8, height: 8)
+                            PulsingDot()
                             Text("LIVE · \(camera.name)").font(.caption.weight(.bold))
                         }
                         .padding(.horizontal, 10)
@@ -694,6 +724,8 @@ struct SpeakerControls: View {
     var body: some View {
         let playing = entity.state == "playing"
         VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 10) {
+            EqualizerBars(playing: playing)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entity["media_title"]?.string ?? (entity.isOffline ? "Unreachable" : entity.name))
                     .font(.headline)
@@ -703,6 +735,7 @@ struct SpeakerControls: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
+            }
             }
             HStack(spacing: 8) {
                 TileRoundButton(symbol: "backward.fill", label: "Previous track", size: 36) {
