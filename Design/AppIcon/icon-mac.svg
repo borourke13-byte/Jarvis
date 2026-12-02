@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1B2836"/><stop offset="1" stop-color="#0A1016"/></linearGradient>
+<radialGradient id="halo" cx=".5" cy=".55" r=".5"><stop offset="0" stop-color="#5BB8F5" stop-opacity=".28"/><stop offset="1" stop-color="#5BB8F5" stop-opacity="0"/></radialGradient>
+<filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+<clipPath id="mac"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+<filter id="sh" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity=".35"/></filter></defs><g filter="url(#sh)"><rect x="100" y="100" width="824" height="824" rx="185" fill="#000"/></g><g clip-path="url(#mac)"><g transform="translate(100 100) scale(0.8046875)"><rect width="1024" height="1024" fill="url(#bg)"/><circle cx="512" cy="600" r="330" fill="url(#halo)"/>
+ <g fill="none" stroke="#5BB8F5" stroke-width="60" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M222 492 L512 262 L802 492"/><path d="M302 452 V770 H722 V452"/></g>
+ <g fill="#BFE6FF" filter="url(#glow)">
+  <rect x="377" y="565" width="34" height="90" rx="17"/><rect x="437" y="520" width="34" height="180" rx="17"/>
+  <rect x="495" y="470" width="34" height="280" rx="17"/><rect x="553" y="520" width="34" height="180" rx="17"/>
+  <rect x="613" y="565" width="34" height="90" rx="17"/></g></g></g></svg>
