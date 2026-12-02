@@ -214,8 +214,11 @@ struct SprinklersTile: View {
                 // A one-cell tile has room only for the drops; bigger tiles add
                 // names, and the zone tiles grow to fill the space evenly.
                 let small = !size.isExpanded
-                let columns = small ? 4 : max(2, size.width * 2)
-                let rows = Int((Double(zones.count) / Double(columns)).rounded(.up))
+                // Columns are chosen so the rows come out even, such as 4 and 4
+                // for 8 zones rather than 6 and 2.
+                let most = small ? 4 : max(2, size.width * 2)
+                let rows = Int((Double(zones.count) / Double(most)).rounded(.up))
+                let columns = max(1, Int((Double(zones.count) / Double(max(rows, 1))).rounded(.up)))
                 let extras = size.height >= 2 ? Sprinklers.extras(hub).filter { !$0.isOffline }.prefix(size.width * 2) : []
                 GeometryReader { space in
                     let reserved: CGFloat = extras.isEmpty ? 0 : 26
@@ -257,15 +260,22 @@ struct ZoneMiniTile: View {
     var boxed = true
     var height: CGFloat = 32
 
+    private var iconScale: CGFloat {
+        height >= 90 ? 1.6 : (height >= 50 ? 1.2 : (boxed ? 1 : min(1, height / 24)))
+    }
+
     var body: some View {
         let watering = zone.state == "on"
         let big = height >= 50
-        let layout = big ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
+        let layout = big ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
         layout {
             if !showName || big { Spacer(minLength: 0) }
             ZoneDrop(watering: watering, winterized: winterized && !watering)
                 .frame(width: 22, height: 22)
-                .scaleEffect(height >= 90 ? 1.6 : (big ? 1.2 : (boxed ? 1 : min(1, height / 24))))
+                .scaleEffect(iconScale)
+                // Reserve the scaled size, so the name sits below the drop
+                // instead of over it.
+                .frame(width: 22 * iconScale, height: 22 * iconScale)
             if showName {
                 Text(Sprinklers.shortName(zone))
                     .font(.system(size: height >= 90 ? 14 : (big ? 12 : 11), weight: .semibold))
