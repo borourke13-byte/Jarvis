@@ -136,8 +136,15 @@ struct CamerasScreen: View {
 
 struct CalendarScreen: View {
     @Environment(HubStore.self) private var hub
-    @State private var month = Calendar.current.dateInterval(of: .month, for: Date())?.start ?? Date()
     @State private var selected = Calendar.current.startOfDay(for: Date())
+
+    /// Moves to the first of the next or previous month, or to today in this one.
+    private func step(_ months: Int) {
+        let calendar = Calendar.current
+        guard let moved = calendar.date(byAdding: .month, value: months, to: selected),
+              let first = calendar.dateInterval(of: .month, for: moved)?.start else { return }
+        selected = calendar.isDate(first, equalTo: Date(), toGranularity: .month) ? calendar.startOfDay(for: Date()) : first
+    }
 
     var body: some View {
         if hub.list("calendar").isEmpty {
@@ -148,152 +155,29 @@ struct CalendarScreen: View {
                 detail: "The hub reports the iCloud calendar as unavailable, so there are no events to show. Once it's reconnected on the hub, events come back here by themselves."
             )
         } else {
-            Panel(padding: 16) {
-                MonthGrid(month: $month, selected: $selected, events: hub.upcomingEvents)
+            HStack {
+                RoundButton(symbol: "chevron.left", label: "Previous month", size: 36) { step(-1) }
+                    .disabled(Calendar.current.isDate(selected, equalTo: Date(), toGranularity: .month))
+                Text(selected.formatted(.dateTime.month(.wide).year()))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+                    .frame(maxWidth: .infinity)
+                RoundButton(symbol: "chevron.right", label: "Next month", size: 36) { step(1) }
+                    .disabled(!Calendar.current.isDate(selected, equalTo: Date(), toGranularity: .month))
             }
-            let calendar = Calendar.current
-            let items = hub.upcomingEvents.filter { calendar.isDate($0.start, inSameDayAs: selected) }
-            SectionTitle(text: calendar.isDateInToday(selected) ? "Today" : selected.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-            Panel {
-                VStack(alignment: .leading, spacing: 12) {
-                    if items.isEmpty {
-                        Text(selected > (calendar.date(byAdding: .day, value: 41, to: calendar.startOfDay(for: Date())) ?? Date())
-                             ? "Jarvis reads six weeks ahead, so this day isn't loaded."
-                             : "Nothing on this day.")
-                            .foregroundStyle(Theme.secondary)
-                    }
-                    ForEach(items) { event in
-                        HStack(alignment: .top, spacing: 14) {
-                            Text(event.isAllDay ? "All day" : event.start.formatted(date: .omitted, time: .shortened))
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Theme.accent)
-                                .frame(width: 80, alignment: .leading)
-                            RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 3)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(event.summary).font(.headline).foregroundStyle(Theme.text)
-                                if !event.isAllDay, let end = event.end {
-                                    Text("until \(end.formatted(date: .omitted, time: .shortened))")
-                                        .font(.caption).foregroundStyle(Theme.secondary)
-                                }
-                                if let location = event.location, !location.isEmpty {
-                                    Label(location, systemImage: "mappin").font(.caption).foregroundStyle(Theme.secondary)
-                                }
-                            }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+            Panel(padding: 14) {
+                MonthDots(selected: $selected, events: hub.upcomingEvents, cellHeight: 46)
             }
+            .frame(maxWidth: 640)
+            Panel(padding: 14) {
+                DayEventList(day: selected,
+                             events: hub.upcomingEvents.filter { Calendar.current.isDate($0.start, inSameDayAs: selected) })
+            }
+            .frame(maxWidth: 640)
         }
-        Text("View only. The hub can read your Apple calendars but can't add or change events.")
+        Text("View only · add events in Apple Calendar")
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
-    }
-}
-
-/// A month laid out like a wall calendar. Tap a day to see its events.
-struct MonthGrid: View {
-    @Binding var month: Date
-    @Binding var selected: Date
-    let events: [CalendarEvent]
-
-    var body: some View {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let firstShown = calendar.dateInterval(of: .weekOfYear, for: month)?.start ?? month
-        let days = (0..<42).compactMap { calendar.date(byAdding: .day, value: $0, to: firstShown) }
-        let weeks = stride(from: 0, to: 42, by: 7).map { Array(days[$0..<$0 + 7]) }
-            // Drop a sixth row that belongs entirely to the next month.
-            .filter { calendar.isDate($0[0], equalTo: month, toGranularity: .month) || calendar.isDate($0[6], equalTo: month, toGranularity: .month) }
-        let symbols = calendar.shortStandaloneWeekdaySymbols
-        let ordered = Array(symbols[(calendar.firstWeekday - 1)...] + symbols[..<(calendar.firstWeekday - 1)])
-        let thisMonth = calendar.dateInterval(of: .month, for: today)?.start ?? today
-        VStack(spacing: 10) {
-            HStack {
-                Text(month.formatted(.dateTime.month(.wide).year()))
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Theme.text)
-                Spacer()
-                RoundButton(symbol: "chevron.left", label: "Previous month", size: 36) { step(-1) }
-                    .disabled(month <= thisMonth)
-                Button("Today") {
-                    month = thisMonth
-                    selected = today
-                }
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Theme.raised, in: Capsule())
-                .foregroundStyle(Theme.text)
-                RoundButton(symbol: "chevron.right", label: "Next month", size: 36) { step(1) }
-                    .disabled(month > thisMonth)
-            }
-            HStack(spacing: 1) {
-                ForEach(Array(ordered.enumerated()), id: \.offset) { _, symbol in
-                    Text(symbol.uppercased())
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Theme.secondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            VStack(spacing: 1) {
-                ForEach(weeks, id: \.self) { week in
-                    HStack(spacing: 1) {
-                        ForEach(week, id: \.self) { day in
-                            cell(day,
-                                 inMonth: calendar.isDate(day, equalTo: month, toGranularity: .month),
-                                 isToday: calendar.isDate(day, inSameDayAs: today),
-                                 isSelected: calendar.isDate(day, inSameDayAs: selected),
-                                 items: events.filter { calendar.isDate($0.start, inSameDayAs: day) })
-                        }
-                    }
-                }
-            }
-            .background(Theme.edge)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-    }
-
-    private func step(_ months: Int) {
-        if let next = Calendar.current.date(byAdding: .month, value: months, to: month) { month = next }
-    }
-
-    private func cell(_ day: Date, inMonth: Bool, isToday: Bool, isSelected: Bool, items: [CalendarEvent]) -> some View {
-        Button {
-            selected = day
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(day.formatted(.dateTime.day()))
-                    .font(.system(size: 14, weight: isToday ? .bold : .medium))
-                    .foregroundStyle(isToday ? .white : (inMonth ? Theme.text : Theme.secondary.opacity(0.45)))
-                    .frame(width: 26, height: 26)
-                    .background(isToday ? Theme.alert : Color.clear, in: Circle())
-                ForEach(items.prefix(3)) { event in
-                    Text(event.summary)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.accent.opacity(0.35), in: RoundedRectangle(cornerRadius: 4))
-                }
-                if items.count > 3 {
-                    Text("+\(items.count - 3) more").font(.system(size: 9)).foregroundStyle(Theme.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(4)
-            .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
-            .background(isSelected ? Theme.accent.opacity(0.18) : (inMonth ? Color(hex: 0x18212B) : Color(hex: 0x111820)))
-            .overlay {
-                if isSelected { Rectangle().strokeBorder(Theme.accent, lineWidth: 1.5) }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide).month(.wide).day())), \(items.count) events")
     }
 }
 

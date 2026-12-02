@@ -4,7 +4,7 @@ struct MediaScreen: View {
     @Environment(HubStore.self) private var hub
 
     var body: some View {
-        let players = hub.list("media_player")
+        let players = MediaText.players(hub)
         if players.isEmpty {
             WaitingNote(empty: "No TVs or speakers found in the hub.")
         }

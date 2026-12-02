@@ -211,10 +211,12 @@ struct SprinklersTile: View {
                         .foregroundStyle(running.isEmpty ? Theme.secondary : Theme.accent)
                 }
                 // One mini tile per zone: its name and a drop that shows its state.
-                let columns = max(2, size.width * 2)
+                // A one-cell tile has room only for the drops; bigger tiles add names.
+                let small = !size.isExpanded
+                let columns = small ? 4 : max(2, size.width * 2)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                     ForEach(zones) { zone in
-                        ZoneMiniTile(zone: zone, winterized: winter)
+                        ZoneMiniTile(zone: zone, winterized: winter, showName: !small)
                     }
                 }
             }
@@ -227,17 +229,21 @@ struct SprinklersTile: View {
 struct ZoneMiniTile: View {
     let zone: HubEntity
     let winterized: Bool
+    var showName = true
 
     var body: some View {
         let watering = zone.state == "on"
         HStack(spacing: 6) {
+            if !showName { Spacer(minLength: 0) }
             ZoneDrop(watering: watering, winterized: winterized && !watering)
                 .frame(width: 22, height: 22)
-            Text(Sprinklers.shortName(zone))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(watering ? Theme.text : Theme.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            if showName {
+                Text(Sprinklers.shortName(zone))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(watering ? Theme.text : Theme.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 6)
