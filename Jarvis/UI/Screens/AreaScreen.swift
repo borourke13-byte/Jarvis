@@ -35,12 +35,6 @@ struct AreaScreen: View {
         case .calendar: CalendarScreen()
         case .cars: CarsScreen()
         case .family: FamilyScreen()
-        case .news: NewsScreen()
-        case .more:
-            NotConnectedNote(
-                title: "Garage door, fridge and stove",
-                detail: "You chose to decide on these later: the garage needs an add-on board, and Samsung charges $4.99 a month for outside access."
-            )
         }
     }
 }

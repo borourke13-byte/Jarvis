@@ -28,7 +28,7 @@ extension Color {
 
 /// The twelve areas of the board, in the order of the approved iPad layout.
 enum Area: String, CaseIterable, Identifiable, Hashable {
-    case climate, security, lights, weather, cameras, media, sprinklers, calendar, cars, family, news, more
+    case climate, security, lights, weather, cameras, media, sprinklers, calendar, cars, family
 
     var id: String { rawValue }
 
@@ -42,10 +42,8 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         case .media: return "TVs and Sonos"
         case .sprinklers: return "Sprinklers"
         case .calendar: return "Family calendar"
-        case .cars: return "Cars"
+        case .cars: return "Garage"
         case .family: return "Family and dog"
-        case .news: return "News"
-        case .more: return "Garage · Fridge · Stove"
         }
     }
 
@@ -61,15 +59,13 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         case .calendar: return "calendar"
         case .cars: return "car.2"
         case .family: return "person.2"
-        case .news: return "newspaper"
-        case .more: return "ellipsis.circle"
         }
     }
 
-    /// Lights, cameras and news get double-width tiles, per the design.
+    /// Lights and cameras get double-width tiles, per the design.
     var span: Int {
         switch self {
-        case .lights, .cameras, .news: return 2
+        case .lights, .cameras: return 2
         default: return 1
         }
     }

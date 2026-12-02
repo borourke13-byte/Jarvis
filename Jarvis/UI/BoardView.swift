@@ -55,7 +55,8 @@ struct BoardView: View {
 
     @ViewBuilder
     private func tileView(_ tile: TileConfig, columns: Int, step: CGSize) -> some View {
-        let area = tile.area ?? .more
+        // Saved tiles always name a known area; the board drops any it no longer has.
+        if let area = tile.area {
         if editing {
             BoardTile(area: area, open: open, editing: true)
                 .allowsHitTesting(false)
@@ -98,6 +99,7 @@ struct BoardView: View {
                 .zIndex(dragging == tile.id ? 1 : 0)
         } else {
             BoardTile(area: area, open: open)
+        }
         }
     }
 
