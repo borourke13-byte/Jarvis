@@ -902,9 +902,14 @@ struct CalendarMonthTile: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.heading)
                 Spacer()
-                Text("\(items.count == 1 ? "1 event" : "\(items.count) events") on the \(selected.formatted(.dateTime.day(.ordinalOfDayInMonth)))")
+                // "Today · 2 events", or "Dec 3 · 1 event" for another day.
+                // A one-cell tile drops the word "events" to stay on one line.
+                let day = calendar.isDateInToday(selected) ? "Today" : selected.formatted(.dateTime.month(.abbreviated).day())
+                let count = size.isExpanded ? (items.count == 1 ? "1 event" : "\(items.count) events") : "\(items.count)"
+                Text("\(day) · \(count)")
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
             }
             layout {
                 // One row of the board leaves room for only small day cells.
@@ -1061,7 +1066,9 @@ struct FamilyTile: View {
             // Rows the list has room for, and whether each row has room for a
             // second line (how long ago, phone or collar battery).
             let listRows = showMap && !mapBeside ? max(1, size.height - 1) : size.height
-            let detailed = size.isExpanded && (listRows * 4 >= people.count + pets.count * 2 || size.width >= 2)
+            // Detailed rows take more room, so they're used only when everyone fits.
+            let total = people.count + pets.count
+            let detailed = size.isExpanded && listRows * 3 >= total
             layout {
                 if showMap {
                     FamilyMiniMap(people: people, pets: pets, located: located)
@@ -1070,7 +1077,9 @@ struct FamilyTile: View {
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     let all = people.map { ($0, false) } + pets.map { ($0, true) }
-                    let room = detailed ? listRows * 3 : listRows * 4
+                    let fits = detailed ? listRows * 3 : listRows * 4
+                    // When not everyone fits, the last row says how many more.
+                    let room = all.count > fits ? max(1, fits - 1) : fits
                     ForEach(all.prefix(max(1, room)), id: \.0.entityId) { entry in
                         FamilyRow(entity: entry.0, isPet: entry.1, detailed: detailed)
                             // Rows share the height evenly.
@@ -1078,6 +1087,13 @@ struct FamilyTile: View {
                         if size.isExpanded && entry.0.entityId != all.prefix(max(1, room)).last?.0.entityId {
                             Divider().overlay(Theme.edge)
                         }
+                    }
+                    if all.count > room {
+                        Text("+\(all.count - room) more · tap to see all")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(1)
+                            .padding(.top, 4)
                     }
                 }
                 .frame(maxWidth: mapBeside && showMap ? 340 : .infinity, maxHeight: .infinity, alignment: .top)

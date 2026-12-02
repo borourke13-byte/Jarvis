@@ -219,11 +219,14 @@ struct SprinklersTile: View {
                 let extras = size.height >= 2 ? Sprinklers.extras(hub).filter { !$0.isOffline }.prefix(size.width * 2) : []
                 GeometryReader { space in
                     let reserved: CGFloat = extras.isEmpty ? 0 : 26
-                    let tileHeight = max(30, min(70, (space.size.height - reserved - CGFloat(rows - 1) * 6) / CGFloat(max(rows, 1))))
+                    // Zone tiles grow to fill the tile's height. A one-cell tile
+                    // shows bare drops, so they may shrink below a box's size.
+                    let fill = (space.size.height - reserved - CGFloat(rows - 1) * 6) / CGFloat(max(rows, 1))
+                    let tileHeight = small ? max(16, min(40, fill)) : max(30, min(130, fill))
                     VStack(alignment: .leading, spacing: 8) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                             ForEach(zones) { zone in
-                                ZoneMiniTile(zone: zone, winterized: winter, showName: !small, height: tileHeight)
+                                ZoneMiniTile(zone: zone, winterized: winter, showName: !small, boxed: !small, height: tileHeight)
                             }
                         }
                         if !extras.isEmpty {
@@ -249,6 +252,9 @@ struct ZoneMiniTile: View {
     let zone: HubEntity
     let winterized: Bool
     var showName = true
+    /// A box around each zone. The one-cell tile leaves it off, since there's
+    /// no room for eight boxes and the drops read fine on their own.
+    var boxed = true
     var height: CGFloat = 32
 
     var body: some View {
@@ -259,22 +265,22 @@ struct ZoneMiniTile: View {
             if !showName || big { Spacer(minLength: 0) }
             ZoneDrop(watering: watering, winterized: winterized && !watering)
                 .frame(width: 22, height: 22)
-                .scaleEffect(big ? 1.2 : 1)
+                .scaleEffect(height >= 90 ? 1.6 : (big ? 1.2 : (boxed ? 1 : min(1, height / 24))))
             if showName {
                 Text(Sprinklers.shortName(zone))
-                    .font(.system(size: big ? 12 : 11, weight: .semibold))
+                    .font(.system(size: height >= 90 ? 14 : (big ? 12 : 11), weight: .semibold))
                     .foregroundStyle(watering ? Theme.text : Theme.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, minHeight: height)
-        .background(watering ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05),
+        .padding(.horizontal, boxed ? 6 : 0)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+        .background(boxed ? (watering ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05)) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(watering ? Theme.accent.opacity(0.6) : Theme.edge, lineWidth: 1))
+            .strokeBorder(boxed ? (watering ? Theme.accent.opacity(0.6) : Theme.edge) : Color.clear, lineWidth: 1))
         .accessibilityElement()
         .accessibilityLabel("\(zone.name), \(watering ? "watering" : (winterized ? "winterized" : "off"))")
     }
