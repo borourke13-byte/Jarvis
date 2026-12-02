@@ -395,7 +395,8 @@ final class HubStore {
     // MARK: Calendar and weather
 
     func refreshCalendar() async {
-        let calendars = list("calendar")
+        // Family events only: the Rain Bird's watering schedule is a calendar too.
+        let calendars = list("calendar").filter { platforms[$0.entityId] != "rainbird" }
         guard !calendars.isEmpty else {
             upcomingEvents = []
             return
@@ -404,14 +405,34 @@ final class HubStore {
         let now = Calendar.current.startOfDay(for: Date())
         let end = Calendar.current.date(byAdding: .day, value: 42, to: now) ?? now.addingTimeInterval(42 * 24 * 3600)
         var events: [CalendarEvent] = []
+        // Temporary: what each calendar returned, without event titles.
+        var check: [String] = ["calendar check \(Date()) start=\(HubDate.string(now)) end=\(HubDate.string(end))"]
         for calendar in calendars {
             let path = "/api/calendars/\(calendar.entityId)"
             let query = [
                 URLQueryItem(name: "start", value: HubDate.string(now)),
                 URLQueryItem(name: "end", value: HubDate.string(end)),
             ]
-            guard let data = try? await restGet(path, query: query),
-                  let list = try? JSONDecoder().decode([JSONValue].self, from: data) else { continue }
+            let data: Data
+            do {
+                data = try await restGet(path, query: query)
+            } catch {
+                check.append("\(calendar.entityId) state=\(calendar.state) request failed: \(error)")
+                continue
+            }
+            guard let list = try? JSONDecoder().decode([JSONValue].self, from: data) else {
+                check.append("\(calendar.entityId) state=\(calendar.state) unreadable answer: \(String(decoding: data.prefix(200), as: UTF8.self))")
+                continue
+            }
+            var unparsed = 0
+            for item in list {
+                let startText = item["start"]?["dateTime"]?.string ?? item["start"]?["date"]?.string
+                if HubDate.parse(startText) == nil {
+                    unparsed += 1
+                    if unparsed <= 3 { check.append("  unparsed start: \(startText ?? "nil")") }
+                }
+            }
+            check.append("\(calendar.entityId) state=\(calendar.state) events=\(list.count) unparsed=\(unparsed) firstStart=\(list.first?["start"].map { "\($0)" } ?? "-")")
             for (index, item) in list.enumerated() {
                 let startText = item["start"]?["dateTime"]?.string ?? item["start"]?["date"]?.string
                 guard let start = HubDate.parse(startText) else { continue }
@@ -428,6 +449,12 @@ final class HubStore {
             }
         }
         upcomingEvents = events.sorted { $0.start < $1.start }
+        check.append("total shown=\(upcomingEvents.count) calendars=\(calendars.count)")
+        if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? check.joined(separator: "\n").write(to: folder.appendingPathComponent("calendar-check.txt"), atomically: true, encoding: .utf8)
+        }
     }
 
     func refreshForecast() async {
