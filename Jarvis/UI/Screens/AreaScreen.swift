@@ -228,10 +228,16 @@ struct SprinklersTile: View {
                     // shows bare drops, so they may shrink below a box's size.
                     let fill = (space.size.height - reserved - CGFloat(rows - 1) * 6) / CGFloat(max(rows, 1))
                     let tileHeight = small ? max(40, min(56, fill)) : max(30, min(130, fill))
+                    // One name size for the whole tile, small enough that the
+                    // longest single word fits its cell without breaking.
+                    let cellWidth = (space.size.width - CGFloat(columns - 1) * 6) / CGFloat(columns) - (small ? 0 : 8)
+                    let longestWord = zones.flatMap { Sprinklers.shortName($0).split(separator: " ") }.map(\.count).max() ?? 6
+                    let nameFont = max(8, min(14, tileHeight * 0.2, cellWidth / (CGFloat(longestWord) * 0.62)))
                     VStack(alignment: .leading, spacing: 8) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                             ForEach(zones) { zone in
-                                ZoneMiniTile(zone: zone, winterized: winter, showName: true, boxed: !small, height: tileHeight)
+                                ZoneMiniTile(zone: zone, winterized: winter, showName: true, boxed: !small, height: tileHeight,
+                                             fontSize: nameFont)
                             }
                         }
                         if !extras.isEmpty {
@@ -261,12 +267,15 @@ struct ZoneMiniTile: View {
     /// no room for eight boxes and the drops read fine on their own.
     var boxed = true
     var height: CGFloat = 32
+    /// The name size chosen by the tile for all its zones, so they match.
+    var fontSize: CGFloat? = nil
 
     /// The name's size follows the zone tile's height, so it stays readable
     /// on a big tile and still fits on a one-cell tile (Brian, 2026-12-03:
     /// names under the zones, sized to the tile).
     private var nameSize: CGFloat {
         guard showName else { return 0 }
+        if let fontSize { return fontSize }
         // One size for every zone on the tile (no per-name shrinking), so
         // short and long names match.
         return max(9, min(14, height * 0.2))
