@@ -227,7 +227,7 @@ struct SprinklersTile: View {
                     // Zone tiles grow to fill the tile's height. A one-cell tile
                     // shows bare drops, so they may shrink below a box's size.
                     let fill = (space.size.height - reserved - CGFloat(rows - 1) * 6) / CGFloat(max(rows, 1))
-                    let tileHeight = small ? max(28, min(44, fill)) : max(30, min(130, fill))
+                    let tileHeight = small ? max(40, min(56, fill)) : max(30, min(130, fill))
                     VStack(alignment: .leading, spacing: 8) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                             ForEach(zones) { zone in
@@ -267,12 +267,15 @@ struct ZoneMiniTile: View {
     /// names under the zones, sized to the tile).
     private var nameSize: CGFloat {
         guard showName else { return 0 }
-        return max(8, min(14, height * 0.22))
+        // One size for every zone on the tile (no per-name shrinking), so
+        // short and long names match.
+        return max(9, min(14, height * 0.2))
     }
 
     /// The drop fills what's left above the name.
     private var iconScale: CGFloat {
-        let room = height - nameSize - (showName ? 4 : 0) - 4
+        // Room for two lines of name under the drop.
+        let room = height - (showName ? nameSize * 2.4 + 3 : 0) - 6
         return max(0.55, min(1.6, room / 22))
     }
 
@@ -290,12 +293,13 @@ struct ZoneMiniTile: View {
                 Text(Sprinklers.shortName(zone))
                     .font(.system(size: nameSize, weight: .semibold))
                     .foregroundStyle(watering ? Theme.text : Theme.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, boxed ? 6 : 0)
+        .padding(.horizontal, boxed ? 4 : 0)
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .background(boxed ? (watering ? Theme.accent.opacity(0.18) : Color.white.opacity(0.05)) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
