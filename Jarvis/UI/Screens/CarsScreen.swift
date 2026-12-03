@@ -323,7 +323,14 @@ struct FuelGauge: View {
             if showBar {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) { fuel }
-                    if let range { rangeText("\(range) range") }
+                    if let range {
+                        // Same size for every car: wrap rather than shrink.
+                        Text("\(range) range")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             } else {
                 HStack(spacing: 6) {
