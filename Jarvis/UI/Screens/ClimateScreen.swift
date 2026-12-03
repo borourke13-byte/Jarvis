@@ -51,27 +51,17 @@ struct ThermostatPanel: View {
                     }
                 }
 
-                HStack(spacing: 28) {
-                    TemperatureRing(current: entity["current_temperature"]?.double,
-                                    target: entity["temperature"]?.double)
-                        .frame(width: 150, height: 150)
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(ClimateText.mode(entity))
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(Theme.text)
-                        if let low = entity["target_temp_low"]?.double, let high = entity["target_temp_high"]?.double {
-                            stepper(label: "Heat to", value: low) { newLow in
-                                ["target_temp_low": .double(newLow), "target_temp_high": .double(high)]
-                            }
-                            stepper(label: "Cool to", value: high) { newHigh in
-                                ["target_temp_low": .double(low), "target_temp_high": .double(newHigh)]
-                            }
-                        } else if let target = entity["temperature"]?.double {
-                            stepper(label: "Set to", value: target) { newTarget in
-                                ["temperature": .double(newTarget)]
-                            }
-                        }
+                // Ring beside the controls when there's room, above them on a phone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 28) {
+                        ring.frame(width: 150, height: 150)
+                        controls
                     }
+                    VStack(spacing: 18) {
+                        ring.frame(width: 130, height: 130)
+                        controls
+                    }
+                    .frame(maxWidth: .infinity)
                 }
 
                 let modes = entity["hvac_modes"]?.stringArray ?? []
@@ -90,9 +80,35 @@ struct ThermostatPanel: View {
         }
     }
 
+    private var ring: some View {
+        TemperatureRing(current: entity["current_temperature"]?.double,
+                        target: entity["temperature"]?.double)
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(ClimateText.mode(entity))
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Theme.text)
+            if let low = entity["target_temp_low"]?.double, let high = entity["target_temp_high"]?.double {
+                stepper(label: "Heat to", value: low) { newLow in
+                    ["target_temp_low": .double(newLow), "target_temp_high": .double(high)]
+                }
+                stepper(label: "Cool to", value: high) { newHigh in
+                    ["target_temp_low": .double(low), "target_temp_high": .double(newHigh)]
+                }
+            } else if let target = entity["temperature"]?.double {
+                stepper(label: "Set to", value: target) { newTarget in
+                    ["temperature": .double(newTarget)]
+                }
+            }
+        }
+    }
+
     private func stepper(label: String, value: Double, data: @escaping (Double) -> [String: JSONValue]) -> some View {
-        HStack(spacing: 14) {
-            Text(label).foregroundStyle(Theme.secondary).frame(width: 64, alignment: .leading)
+        HStack(spacing: 10) {
+            Text(label).foregroundStyle(Theme.secondary).fixedSize().frame(minWidth: 56, alignment: .leading)
             RoundButton(symbol: "minus", label: "\(label) lower") {
                 let new = max(minimum, value - step)
                 Task { await hub.call("climate", "set_temperature", entity: entity.entityId, data: data(new)) }
@@ -100,7 +116,9 @@ struct ThermostatPanel: View {
             Text(formatTemperature(value))
                 .font(.system(size: 30, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.text)
-                .frame(minWidth: 64)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(minWidth: 56)
             RoundButton(symbol: "plus", label: "\(label) higher") {
                 let new = min(maximum, value + step)
                 Task { await hub.call("climate", "set_temperature", entity: entity.entityId, data: data(new)) }

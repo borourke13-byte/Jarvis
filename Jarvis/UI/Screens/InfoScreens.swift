@@ -3,38 +3,75 @@ import MapKit
 
 // MARK: Weather
 
+/// The weather symbol, temperature and condition.
+struct WeatherNow: View {
+    let weather: HubEntity
+    var body: some View {
+        HStack(spacing: 18) {
+            Image(systemName: WeatherText.symbol(weather.state))
+                .symbolRenderingMode(.multicolor)
+                .font(.system(size: 56))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(formatTemperature(weather["temperature"]?.double))
+                    .font(.system(size: 54, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.text)
+                Text(WeatherText.condition(weather.state))
+                    .font(.title3)
+                    .foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+}
+
+/// Feels-like, wind and humidity.
+struct WeatherDetails: View {
+    let weather: HubEntity
+    let alignment: HorizontalAlignment
+    var body: some View {
+        VStack(alignment: alignment, spacing: 8) {
+            if let feels = weather["apparent_temperature"]?.double {
+                Label("Feels like \(formatTemperature(feels))", systemImage: "thermometer.medium")
+            }
+            if let wind = weather["wind_speed"]?.double {
+                Label("Wind \(Int(wind.rounded())) \(weather["wind_speed_unit"]?.string ?? "")", systemImage: "wind")
+            }
+            if let humidity = weather["humidity"]?.double {
+                Label("\(Int(humidity))% humidity", systemImage: "humidity")
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(Theme.secondary)
+    }
+}
+
 struct WeatherScreen: View {
     @Environment(HubStore.self) private var hub
+
+    private func dayName(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? "Today" : date.formatted(.dateTime.weekday(.abbreviated))
+    }
+
+    private func rain(_ day: ForecastDay) -> some View {
+        Label("\(Int(day.precipitationChance ?? 0))%", systemImage: "drop.fill")
+            .font(.caption)
+            .foregroundStyle(Theme.accent)
+            .accessibilityLabel("\(Int(day.precipitationChance ?? 0)) percent chance of rain")
+    }
 
     var body: some View {
         if let weather = hub.list("weather").first {
             Panel(padding: 24) {
-                HStack(spacing: 24) {
-                    Image(systemName: WeatherText.symbol(weather.state))
-                        .symbolRenderingMode(.multicolor)
-                        .font(.system(size: 64))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(formatTemperature(weather["temperature"]?.double))
-                            .font(.system(size: 60, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Theme.text)
-                        Text(WeatherText.condition(weather.state))
-                            .font(.title3)
-                            .foregroundStyle(Theme.secondary)
+                // Details beside the temperature when there's room, below it on a phone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 24) {
+                        WeatherNow(weather: weather)
+                        Spacer()
+                        WeatherDetails(weather: weather, alignment: .trailing)
                     }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 8) {
-                        if let feels = weather["apparent_temperature"]?.double {
-                            Label("Feels like \(formatTemperature(feels))", systemImage: "thermometer.medium")
-                        }
-                        if let wind = weather["wind_speed"]?.double {
-                            Label("Wind \(Int(wind.rounded())) \(weather["wind_speed_unit"]?.string ?? "")", systemImage: "wind")
-                        }
-                        if let humidity = weather["humidity"]?.double {
-                            Label("\(Int(humidity))% humidity", systemImage: "humidity")
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        WeatherNow(weather: weather)
+                        WeatherDetails(weather: weather, alignment: .leading)
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
                 }
             }
             SectionTitle(text: "Radar")
@@ -43,29 +80,53 @@ struct WeatherScreen: View {
             }
             if !hub.forecast.isEmpty {
                 SectionTitle(text: "Next five days")
-                HStack(spacing: Theme.gap) {
-                    ForEach(hub.forecast.prefix(5)) { day in
-                        Panel(padding: 14) {
-                            VStack(spacing: 8) {
-                                Text(Calendar.current.isDateInToday(day.date) ? "Today" : day.date.formatted(.dateTime.weekday(.abbreviated)))
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Theme.heading)
-                                Image(systemName: WeatherText.symbol(day.condition))
-                                    .symbolRenderingMode(.multicolor)
-                                    .font(.system(size: 30))
-                                    .frame(height: 36)
-                                Text(formatTemperature(day.high))
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(Theme.text)
-                                Text(formatTemperature(day.low))
-                                    .font(.subheadline)
-                                    .foregroundStyle(Theme.secondary)
-                                Label("\(Int(day.precipitationChance ?? 0))%", systemImage: "drop.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.accent)
-                                    .accessibilityLabel("\(Int(day.precipitationChance ?? 0)) percent chance of rain")
+                // Five cards side by side when they fit, one row per day on a phone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Theme.gap) {
+                        ForEach(hub.forecast.prefix(5)) { day in
+                            Panel(padding: 14) {
+                                VStack(spacing: 8) {
+                                    Text(dayName(day.date))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Theme.heading)
+                                    Image(systemName: WeatherText.symbol(day.condition))
+                                        .symbolRenderingMode(.multicolor)
+                                        .font(.system(size: 30))
+                                        .frame(height: 36)
+                                    Text(formatTemperature(day.high))
+                                        .font(.title3.weight(.semibold))
+                                        .foregroundStyle(Theme.text)
+                                    Text(formatTemperature(day.low))
+                                        .font(.subheadline)
+                                        .foregroundStyle(Theme.secondary)
+                                    rain(day)
+                                }
+                                .frame(maxWidth: .infinity)
                             }
-                            .frame(maxWidth: .infinity)
+                            .frame(minWidth: 96)
+                        }
+                    }
+                    Panel(padding: 16) {
+                        VStack(spacing: 12) {
+                            ForEach(hub.forecast.prefix(5)) { day in
+                                HStack(spacing: 12) {
+                                    Text(dayName(day.date))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Theme.heading)
+                                        .frame(width: 52, alignment: .leading)
+                                    Image(systemName: WeatherText.symbol(day.condition))
+                                        .symbolRenderingMode(.multicolor)
+                                        .font(.system(size: 22))
+                                        .frame(width: 32)
+                                    rain(day)
+                                    Spacer(minLength: 4)
+                                    Text(formatTemperature(day.low))
+                                        .foregroundStyle(Theme.secondary)
+                                    Text(formatTemperature(day.high))
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Theme.text)
+                                }
+                            }
                         }
                     }
                 }
@@ -277,20 +338,27 @@ struct PetPanel: View {
                         Text("since \(changed.relativeText)").font(.caption).foregroundStyle(Theme.secondary)
                     }
                 }
-                HStack(spacing: 24) {
-                    if let activity, !activity.isOffline {
-                        Label(activity.state.capitalized, systemImage: "figure.walk")
-                    }
-                    if let steps, !steps.isOffline {
-                        Label("\(steps.state) steps", systemImage: "shoeprints.fill")
-                    }
-                    if let battery, !battery.isOffline {
-                        Label("Collar \(battery.state)%", systemImage: "battery.75percent")
-                    }
+                // Side by side when they fit, stacked on a phone.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 24) { facts(activity, steps, battery) }
+                    VStack(alignment: .leading, spacing: 6) { facts(activity, steps, battery) }
                 }
                 .font(.subheadline)
                 .foregroundStyle(Theme.text)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func facts(_ activity: HubEntity?, _ steps: HubEntity?, _ battery: HubEntity?) -> some View {
+        if let activity, !activity.isOffline {
+            Label(activity.state.capitalized, systemImage: "figure.walk")
+        }
+        if let steps, !steps.isOffline {
+            Label("\(steps.state) steps", systemImage: "shoeprints.fill")
+        }
+        if let battery, !battery.isOffline {
+            Label("Collar \(battery.state)%", systemImage: "battery.75percent")
         }
     }
 }

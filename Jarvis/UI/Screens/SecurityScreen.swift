@@ -75,7 +75,8 @@ struct AlarmPanel: View {
         } label: {
             Text(title)
                 .font(.headline)
-                .frame(minWidth: 150, minHeight: 50)
+                .lineLimit(1)
+                .frame(maxWidth: 200, minHeight: 50)
                 .background(Theme.accent, in: Capsule())
                 .foregroundStyle(Theme.ground)
         }

@@ -148,7 +148,7 @@ struct WinterPinSheet: View {
             }
         }
         .padding(28)
-        .frame(minWidth: 340)
+        .frame(minWidth: 300, maxWidth: 420)
         .background(Theme.ground)
     }
 
