@@ -213,8 +213,8 @@ struct CarCard: View {
                     }
                 }
                 gap
-                // A one-cell tile has room for the fuel only.
-                FuelGauge(part: fuelPart, range: size.isExpanded ? range : nil, showBar: size.isExpanded)
+                // A one-cell tile shows fuel and range as words, without the bar.
+                FuelGauge(part: fuelPart, range: range, showBar: size.isExpanded)
                 if size.isExpanded {
                     gap
                     Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
