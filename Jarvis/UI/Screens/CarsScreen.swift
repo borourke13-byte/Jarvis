@@ -220,7 +220,9 @@ struct CarCard: View {
                     Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
-                        .lineLimit(rows >= 2 ? 2 : 1)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if !warnings.isEmpty {
                     gap
@@ -231,17 +233,15 @@ struct CarCard: View {
                 }
                 if rows >= 2 || size.isExpanded {
                     gap
-                    HStack(spacing: 14) {
-                        if let odometer = Cars.reading(Cars.part(hub, vehicle, "odometer")) {
-                            Label(odometer, systemImage: "gauge.with.dots.needle.33percent")
-                        }
-                        if let oil = Cars.reading(Cars.part(hub, vehicle, "oil_life")) {
-                            Label("Oil \(oil)", systemImage: "drop.fill")
-                        }
+                    let odometer = Cars.reading(Cars.part(hub, vehicle, "odometer"))
+                    let oil = Cars.reading(Cars.part(hub, vehicle, "oil_life"))
+                    // Side by side when they fit, one under the other when not.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) { mileage(odometer, oil) }
+                        VStack(alignment: .leading, spacing: 4) { mileage(odometer, oil) }
                     }
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
                 }
                 if rows >= 2 {
                     let pressures = [("FL", "front_left_tire_pressure", "tire_pressure_front_left"),
@@ -251,11 +251,23 @@ struct CarCard: View {
                         .compactMap { tire in Cars.reading(Cars.part(hub, vehicle, tire.1, tire.2)).map { "\(tire.0) \($0)" } }
                     if !pressures.isEmpty {
                         gap
-                        Label(pressures.joined(separator: "  "), systemImage: "circle.circle")
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                        // All four on one line when they fit, else front and rear on two.
+                        ViewThatFits(in: .horizontal) {
+                            Label(pressures.joined(separator: "  "), systemImage: "circle.circle")
+                                .lineLimit(1)
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pressures.prefix(2).joined(separator: "  "))
+                                    Text(pressures.dropFirst(2).joined(separator: "  "))
+                                }
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            } icon: {
+                                Image(systemName: "circle.circle")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
                     }
                     if let updated = Cars.part(hub, vehicle, "last_info_update_at", "last_location_update_at"),
                        let date = HubDate.parse(updated.state) {
@@ -277,6 +289,16 @@ struct CarCard: View {
     /// evenly instead of bunching at the top.
     private var gap: some View {
         Spacer(minLength: 6).frame(maxHeight: rows >= 2 ? 22 : 10)
+    }
+
+    @ViewBuilder
+    private func mileage(_ odometer: String?, _ oil: String?) -> some View {
+        if let odometer {
+            Label(odometer, systemImage: "gauge.with.dots.needle.33percent").lineLimit(1).fixedSize()
+        }
+        if let oil {
+            Label("Oil \(oil)", systemImage: "drop.fill").lineLimit(1).fixedSize()
+        }
     }
 
     private func photo(_ image: PlatformImage) -> Image {
