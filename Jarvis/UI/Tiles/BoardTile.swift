@@ -1257,7 +1257,26 @@ enum FamilyList {
     }
 
     static func isHome(_ entity: HubEntity) -> Bool {
-        FamilyPlaces.shared.isHome(entity, name: personName(entity))
+        !isStale(entity) && FamilyPlaces.shared.isHome(entity, name: personName(entity))
+    }
+
+    /// The hub's iCloud connection normally refreshes a phone every few
+    /// minutes. A phone it hasn't refreshed in over an hour may have moved,
+    /// so its place is shown as "last seen" (Gillian, 2026-12-03: shown at
+    /// her house 18 hours after she left).
+    static let staleAfter: TimeInterval = 60 * 60
+
+    static func isStale(_ entity: HubEntity) -> Bool {
+        guard let updated = entity.lastUpdated else { return false }
+        return Date().timeIntervalSince(updated) > staleAfter
+    }
+
+    /// "3 h", "2 d": how long since the hub last heard from the phone.
+    static func shortAge(_ date: Date) -> String {
+        let minutes = max(0, Int(Date().timeIntervalSince(date) / 60))
+        if minutes < 60 { return "\(minutes) min" }
+        if minutes < 48 * 60 { return "\(minutes / 60) h" }
+        return "\(minutes / (24 * 60)) d"
     }
 
     /// Dogs wearing a Fi collar, from the community TryFi connector.
@@ -1284,7 +1303,13 @@ enum FamilyList {
     /// For people: "Home", a hub place, or the street address. For pets:
     /// home or away as the collar reports it.
     static func whereabouts(_ entity: HubEntity, isPet: Bool = false) -> String {
-        if !isPet { return FamilyPlaces.shared.whereabouts(entity, name: personName(entity)) }
+        if !isPet {
+            let place = FamilyPlaces.shared.whereabouts(entity, name: personName(entity))
+            if isStale(entity), let updated = entity.lastUpdated, place != "Unknown" {
+                return "\(place) · \(shortAge(updated)) ago"
+            }
+            return place
+        }
         switch entity.state {
         case "home": return "Home"
         case "not_home": return "Away"
