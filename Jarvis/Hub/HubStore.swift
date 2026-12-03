@@ -224,6 +224,7 @@ final class HubStore {
         entityCategories = categoryMap
         hiddenEntities = hidden
         writeTrackerCheck()
+        await ensureICloudKeepAlive()
         await loadCameraCapabilities()
     }
 
@@ -540,6 +541,44 @@ final class HubStore {
             throw HubError.hub("The hub answered with code \(http.statusCode).")
         }
         return data
+    }
+
+    func restPost(_ path: String, body: [String: Any], timeout: TimeInterval = 15) async throws -> Data {
+        guard let base = settings.baseURL, let token = settings.token else { throw HubError.notSetUp }
+        var request = URLRequest(url: base.appendingPathComponent(path))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = timeout
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw HubError.hub("The hub answered with code \(http.statusCode).")
+        }
+        return data
+    }
+
+    /// The hub's Apple iCloud sign-in has expired every few hours to a day
+    /// since hub version 2026.11 (open bugs home-assistant/core #190817 and
+    /// #191705). Owners there report that asking iCloud for an update every
+    /// 10 minutes keeps the sign-in alive. Brian chose this on 2026-12-03.
+    /// Adds that rule to the hub once; it shows in the hub's Automations as
+    /// "Jarvis iCloud keep-alive" and can be turned off or deleted there.
+    static let keepAliveId = "jarvis_icloud_keep_alive"
+
+    private func ensureICloudKeepAlive() async {
+        guard platforms.values.contains("icloud") else { return }
+        let exists = list("automation").contains { $0["id"]?.string == Self.keepAliveId }
+        guard !exists else { return }
+        let rule: [String: Any] = [
+            "alias": "Jarvis iCloud keep-alive",
+            "description": "Added by Jarvis. Refreshes iCloud every 10 minutes so the sign-in doesn't expire (workaround for HA core issue 190817).",
+            "triggers": [["trigger": "time_pattern", "minutes": "/10"]],
+            "conditions": [],
+            "actions": [["action": "icloud.update", "data": [:] as [String: Any]]],
+            "mode": "single",
+        ]
+        _ = try? await restPost("/api/config/automation/config/\(Self.keepAliveId)", body: rule)
     }
 
     func cameraPicture(_ entityId: String) async -> Data? {
