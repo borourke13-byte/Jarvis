@@ -52,6 +52,16 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
+    /// A shorter title for small tiles, where the full one would be cut off.
+    var shortTitle: String {
+        switch self {
+        case .lights: return "Lights"
+        case .media: return "TVs"
+        case .calendar: return "Calendar"
+        default: return title
+        }
+    }
+
     var symbol: String {
         switch self {
         case .climate: return "thermometer.medium"

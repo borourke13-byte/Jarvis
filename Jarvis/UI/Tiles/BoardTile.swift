@@ -15,11 +15,16 @@ struct BoardTile: View {
             HStack(spacing: 8) {
                 Image(systemName: area.symbol)
                     .foregroundStyle(glow ?? Theme.heading)
-                Text(area.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.heading)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                // The full title when it fits, otherwise the short one
+                // ("Lights" for "Lights and switches").
+                ViewThatFits(in: .horizontal) {
+                    Text(area.title).fixedSize()
+                    Text(area.shortTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.heading)
                 Spacer(minLength: 0)
                 if let status = TileStatus.text(area, hub) {
                     Text(status)
@@ -446,13 +451,23 @@ struct LightsTile: View {
         if lights.isEmpty {
             QuietTile(text: "Cync plugs and switches aren't connected to the hub yet")
         } else {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("\(lights.filter { $0.state == "on" }.count) on")
                     .font(.headline)
                     .foregroundStyle(Theme.text)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 10)], spacing: 10) {
-                    ForEach(lights.prefix(max(4, size.width * size.height * 4))) { light in
-                        LightButton(entity: light)
+                    .lineLimit(1)
+                // Buttons fill the tile: up to 2 across on one cell, 4 across
+                // when wide, and only as many rows as fit (no cut-off rows).
+                GeometryReader { space in
+                    let columns = max(1, min(lights.count, size.width >= 2 ? 4 : 2))
+                    let rowsWanted = Int((Double(lights.count) / Double(columns)).rounded(.up))
+                    let rowsThatFit = max(1, Int((space.size.height + 8) / (56 + 8)))
+                    let rows = min(rowsWanted, rowsThatFit)
+                    let height = min(140, (space.size.height - CGFloat(rows - 1) * 8) / CGFloat(rows))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                        ForEach(lights.prefix(rows * columns)) { light in
+                            LightButton(entity: light, height: height)
+                        }
                     }
                 }
             }
@@ -463,26 +478,34 @@ struct LightsTile: View {
 struct LightButton: View {
     @Environment(HubStore.self) private var hub
     let entity: HubEntity
+    var height: CGFloat = 60
 
     var body: some View {
+        let on = entity.state == "on"
         Button {
             Task { await hub.call(entity.domain, "toggle", entity: entity.entityId) }
         } label: {
-            VStack(spacing: 6) {
-                Image(systemName: entity.state == "on" ? "lightbulb.fill" : "lightbulb")
-                    .font(.title3)
-                Text(entity.name)
-                    .font(.caption)
+            VStack(spacing: 4) {
+                Image(systemName: Lighting.symbol(hub, entity))
+                    .font(.system(size: max(16, min(34, height * 0.3))))
+                Text(Lighting.shortName(hub, entity))
+                    .font(.system(size: max(11, min(15, height * 0.14)), weight: .medium))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(on ? "On" : "Off")
+                    .font(.system(size: 11, weight: .semibold))
+                    .opacity(height >= 80 ? 0.8 : 0)
+                    .frame(height: height >= 80 ? nil : 0)
             }
-            .frame(maxWidth: .infinity, minHeight: 60)
-            .background(entity.state == "on" ? Theme.warm.opacity(0.25) : Theme.raised,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .foregroundStyle(entity.state == "on" ? Theme.warm : Theme.secondary)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            .background(on ? Theme.warm.opacity(0.25) : Theme.raised,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .foregroundStyle(on ? Theme.warm : Theme.secondary)
         }
         .buttonStyle(.plain)
         .disabled(entity.isOffline)
-        .accessibilityLabel("\(entity.name), \(entity.state == "on" ? "on" : "off")")
+        .accessibilityLabel("\(entity.name), \(on ? "on" : "off")")
     }
 }
 

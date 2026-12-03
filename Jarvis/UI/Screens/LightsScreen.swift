@@ -36,7 +36,7 @@ struct SwitchRow: View {
         Panel {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Image(systemName: entity.state == "on" ? "lightbulb.fill" : "lightbulb")
+                    Image(systemName: Lighting.symbol(hub, entity))
                         .foregroundStyle(entity.state == "on" ? Theme.warm : Theme.secondary)
                     Text(entity.name).foregroundStyle(Theme.text)
                     if entity.isOffline { OfflineBadge() }
@@ -95,6 +95,30 @@ enum Lighting {
     }
 
     static func all(_ hub: HubStore) -> [HubEntity] { lights(hub) + switches(hub) }
+
+    /// The oven light gets an oven and the dog's collar light a paw print
+    /// (Brian, 2026-12-03); everything else a bulb.
+    static func symbol(_ hub: HubStore, _ entity: HubEntity) -> String {
+        let on = entity.state == "on"
+        let name = entity.name.lowercased()
+        if name.contains("oven") { return "oven.fill" }
+        if hub.platforms[entity.entityId] == "tryfi" || name.contains("collar") { return "pawprint.fill" }
+        if entity.domain == "switch" { return on ? "powerplug.fill" : "powerplug" }
+        return on ? "lightbulb.fill" : "lightbulb"
+    }
+
+    /// A short label for a small tile: "Oven light" reads "Oven".
+    static func shortName(_ hub: HubStore, _ entity: HubEntity) -> String {
+        if hub.platforms[entity.entityId] == "tryfi" || entity.name.lowercased().contains("collar") {
+            return "Collar"
+        }
+        var name = entity.name
+        for suffix in [" LED Light", " Light", " light", " Lights", " lights"] where name.hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count))
+            break
+        }
+        return name.isEmpty ? entity.name : name
+    }
 
     private static func isDevice(_ hub: HubStore, _ entity: HubEntity) -> Bool {
         hub.entityCategories[entity.entityId] == nil && !hub.hiddenEntities.contains(entity.entityId)
