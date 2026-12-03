@@ -295,42 +295,58 @@ struct FuelGauge: View {
     var showBar = true
 
     var body: some View {
-        let percent = part.flatMap { $0["unit_of_measurement"]?.string == "%" ? Double($0.state) : nil }
-        HStack(spacing: 8) {
-            Image(systemName: "fuelpump.fill")
-                .font(.caption)
-                .foregroundStyle(Theme.secondary)
-            if let percent, showBar {
-                Capsule().fill(Color.white.opacity(0.1))
-                    .frame(height: 6)
-                    .overlay(alignment: .leading) {
-                        GeometryReader { bar in
-                            Capsule()
-                                .fill(percent < 20 ? Theme.alert : Theme.accent)
-                                .frame(width: bar.size.width * min(max(percent / 100, 0), 1))
-                        }
-                    }
-                    .frame(minWidth: 24, maxWidth: 140)
-                Text("\(Int(percent.rounded()))%")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.text)
-                    .fixedSize()
-            } else if let percent {
-                Text("\(Int(percent.rounded()))%")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.text)
-                    .fixedSize()
-            } else if let fuel = Cars.reading(part) {
-                Text(fuel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        // The range sits beside the fuel when it fits, and on its own line
+        // under it when the tile is narrow, so it's never cut short.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                fuel
+                if let range { rangeText("· \(range)") }
             }
-            if let range {
-                Text("· \(range)")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) { fuel }
+                if let range { rangeText("\(range) range") }
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    private func rangeText(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder
+    private var fuel: some View {
+        let percent = part.flatMap { $0["unit_of_measurement"]?.string == "%" ? Double($0.state) : nil }
+        Image(systemName: "fuelpump.fill")
+            .font(.caption)
+            .foregroundStyle(Theme.secondary)
+        if let percent, showBar {
+            Capsule().fill(Color.white.opacity(0.1))
+                .frame(height: 6)
+                .overlay(alignment: .leading) {
+                    GeometryReader { bar in
+                        Capsule()
+                            .fill(percent < 20 ? Theme.alert : Theme.accent)
+                            .frame(width: bar.size.width * min(max(percent / 100, 0), 1))
+                    }
+                }
+                .frame(minWidth: 40, maxWidth: 140)
+            Text("\(Int(percent.rounded()))%")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+        } else if let percent {
+            Text("\(Int(percent.rounded()))%")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+        } else if let fuel = Cars.reading(part) {
+            Text(fuel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        }
     }
 }
 
