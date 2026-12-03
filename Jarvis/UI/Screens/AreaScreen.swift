@@ -72,6 +72,8 @@ enum Sprinklers {
         for prefix in ["Rain Bird Controller ", "Rain Bird ", "Rainbird "] where name.hasPrefix(prefix) {
             name = String(name.dropFirst(prefix.count))
         }
+        // Drop separators left in front, such as "- Front lawn" (Brian, 2026-12-03).
+        name = name.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "-–—:·|")))
         return name.isEmpty ? zone.name : name
     }
 
