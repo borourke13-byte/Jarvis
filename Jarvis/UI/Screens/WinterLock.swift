@@ -14,12 +14,28 @@ enum WinterLock {
         hub.entities[flagId]?.state != "off"
     }
 
+    /// The hub holds "<length>:<scrambled PIN>", or just the scrambled PIN
+    /// if it was saved before the length was kept.
+    private static func stored(_ hub: HubStore) -> (length: Int?, hash: String)? {
+        guard let state = hub.entities[pinId]?.state else { return nil }
+        if state.count == 64 { return (nil, state) }
+        let parts = state.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, parts[1].count == 64, let length = Int(parts[0]),
+              (4...8).contains(length) else { return nil }
+        return (length, parts[1])
+    }
+
     static func hasPin(_ hub: HubStore) -> Bool {
-        (hub.entities[pinId]?.state.count ?? 0) == 64
+        stored(hub) != nil
+    }
+
+    /// How many digits the PIN has, when the hub knows.
+    static func pinLength(_ hub: HubStore) -> Int? {
+        stored(hub)?.length
     }
 
     static func matches(_ hub: HubStore, pin: String) -> Bool {
-        hasPin(hub) && hub.entities[pinId]?.state == scramble(pin)
+        stored(hub)?.hash == scramble(pin)
     }
 
     static func scramble(_ pin: String) -> String {
@@ -54,7 +70,7 @@ enum WinterLock {
     }
 
     static func setPin(_ hub: HubStore, pin: String) async {
-        await hub.call("input_text", "set_value", entity: pinId, data: ["value": .string(scramble(pin))])
+        await hub.call("input_text", "set_value", entity: pinId, data: ["value": .string("\(pin.count):\(scramble(pin))")])
     }
 
     static func turnOff(_ hub: HubStore) async {
@@ -136,11 +152,14 @@ struct WinterPinSheet: View {
                     .foregroundStyle(Theme.warm)
                     .multilineTextAlignment(.center)
             }
-            Text(String(repeating: "●", count: pin.count).padding(toLength: max(pin.count, 4), withPad: "○", startingAt: 0))
+            Text(dots)
                 .font(.title)
                 .foregroundStyle(Theme.text)
                 .accessibilityLabel("\(pin.count) digits entered")
             Keypad(pin: $pin)
+                .onChange(of: pin) { _, new in
+                    if let length = knownLength, new.count > length { pin = String(new.prefix(length)) }
+                }
             HStack(spacing: 12) {
                 Button("Cancel", action: done)
                     .buttonStyle(.bordered)
@@ -152,6 +171,19 @@ struct WinterPinSheet: View {
         .padding(28)
         .frame(minWidth: 300, maxWidth: 420)
         .background(Theme.ground)
+    }
+
+    /// The PIN's length, once the hub knows it. Not used while choosing a new PIN.
+    private var knownLength: Int? { choosing ? nil : WinterLock.pinLength(hub) }
+
+    /// One filled dot per digit typed, plus an empty dot for each digit still
+    /// to go when the PIN's length is known.
+    private var dots: String {
+        let filled = String(repeating: "●", count: pin.count)
+        if let length = knownLength {
+            return filled + String(repeating: "○", count: max(0, length - pin.count))
+        }
+        return pin.isEmpty ? "–" : filled
     }
 
     private var title: String {
@@ -182,6 +214,10 @@ struct WinterPinSheet: View {
             }
         } else if WinterLock.matches(hub, pin: entered) {
             Task {
+                if WinterLock.pinLength(hub) == nil {
+                    // Saved before the length was kept: keep it now, same PIN.
+                    await WinterLock.setPin(hub, pin: entered)
+                }
                 await WinterLock.turnOff(hub)
                 done()
             }
