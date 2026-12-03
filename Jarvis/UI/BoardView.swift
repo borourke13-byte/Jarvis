@@ -47,6 +47,11 @@ struct BoardView: View {
                     .onPreferenceChange(TileFramesKey.self) { tileFrames = $0 }
                     .animation(.snappy, value: arrangement.visible)
                     if editing { hiddenTiles }
+                    if !editing {
+                        editButton
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 8)
+                    }
                 }
                 .padding(20)
             }
@@ -165,20 +170,27 @@ struct BoardView: View {
                     .foregroundStyle(Theme.secondary)
             }
             Spacer()
-            Button {
-                withAnimation(.snappy) { editing.toggle() }
-                dropTarget = nil
-            } label: {
-                Label(editing ? "Done" : "Edit board", systemImage: editing ? "checkmark" : "square.grid.2x2")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
-                    .background(editing ? Theme.accent : Theme.raised, in: Capsule())
-                    .foregroundStyle(editing ? Theme.ground : Theme.text)
-            }
-            .buttonStyle(.plain)
+            // While editing, Done stays at the top where it's easy to reach.
+            if editing { editButton }
             settingsButton
         }
+    }
+
+    /// Edit board lives at the bottom of the board (Brian, 2026-12-02), so
+    /// the top is left to the house. It becomes Done while editing.
+    private var editButton: some View {
+        Button {
+            withAnimation(.snappy) { editing.toggle() }
+            dropTarget = nil
+        } label: {
+            Label(editing ? "Done" : "Edit board", systemImage: editing ? "checkmark" : "square.grid.2x2")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .frame(height: 44)
+                .background(editing ? Theme.accent : Theme.raised, in: Capsule())
+                .foregroundStyle(editing ? Theme.ground : Theme.secondary)
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
