@@ -14,8 +14,27 @@ struct JarvisBar: View {
                 Text("“\(reply)”")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
-                    .lineLimit(2)
+                    .lineLimit(3)
                     .padding(.horizontal, 4)
+            }
+            // Choices from Jarvis's last question: tap one to answer.
+            if !hub.replyOptions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(hub.replyOptions, id: \.self) { option in
+                            Button(option) { answer(option) }
+                                .buttonStyle(.plain)
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .background(Theme.accent.opacity(0.2), in: Capsule())
+                                .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1))
+                                .foregroundStyle(Theme.text)
+                                .disabled(sending)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
             }
             HStack(spacing: 12) {
                 Image(systemName: "mic.slash")
@@ -50,6 +69,14 @@ struct JarvisBar: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(Theme.tile)
+    }
+
+    private func answer(_ option: String) {
+        sending = true
+        Task {
+            await hub.ask(option)
+            sending = false
+        }
     }
 
     private func send() {

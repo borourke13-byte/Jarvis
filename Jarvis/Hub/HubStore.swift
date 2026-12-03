@@ -49,6 +49,13 @@ final class HubStore {
     private(set) var calendarLoaded = false
     private(set) var forecast: [ForecastDay] = []
     private(set) var lastReply: String?
+    /// Choices Jarvis offered with its last reply, shown as buttons, such as
+    /// "Living room TV" and "Basement TV" after "Which TV?".
+    private(set) var replyOptions: [String] = []
+    /// Keeps a back-and-forth going ("Which TV?" then "Basement"). The hub
+    /// forgets a conversation after 5 minutes, so an older one starts fresh.
+    @ObservationIgnored private var conversationId: String?
+    @ObservationIgnored private var conversationAt: Date = .distantPast
     /// Which connector made each entity (for example "tryfi"), and which
     /// device it belongs to, from the hub's entity registry.
     private(set) var platforms: [String: String] = [:]
@@ -393,17 +400,52 @@ final class HubStore {
         }
     }
 
-    /// Send a typed sentence to the hub's conversation agent. Until Claude is
-    /// attached in stage three, this is Home Assistant's own built-in assistant.
+    /// Send a typed or spoken request to the hub's assistant. When Claude is
+    /// set up in the hub (the Anthropic connection), requests go to Claude;
+    /// otherwise to the hub's own built-in assistant.
     func ask(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        var payload: [String: JSONValue] = ["type": "conversation/process", "text": .string(trimmed)]
+        if let agent = claudeAgent { payload["agent_id"] = .string(agent) }
+        if let conversationId, Date().timeIntervalSince(conversationAt) < 4 * 60 {
+            payload["conversation_id"] = .string(conversationId)
+        }
+        replyOptions = []
         do {
-            let result = try await request(["type": "conversation/process", "text": .string(trimmed)])
-            lastReply = result["response"]?["speech"]?["plain"]?["speech"]?.string ?? "Done."
+            let result = try await request(payload)
+            conversationId = result["conversation_id"]?.string
+            conversationAt = Date()
+            let speech = result["response"]?["speech"]?["plain"]?["speech"]?.string ?? "Done."
+            let (reply, options) = Self.splitOptions(speech)
+            lastReply = reply
+            replyOptions = options
         } catch {
             lastReply = Self.describe(error)
         }
+    }
+
+    /// Claude's conversation entity in the hub, if the Anthropic connection
+    /// is set up.
+    var claudeAgent: String? {
+        list("conversation").first { platforms[$0.entityId] == "anthropic" }?.entityId
+    }
+
+    /// Claude is told (in the hub's Instructions) to end a question with a
+    /// line such as "Options: Living room TV | Basement TV". That line
+    /// becomes buttons and is taken out of the spoken reply.
+    static func splitOptions(_ speech: String) -> (String, [String]) {
+        var lines = speech.components(separatedBy: "\n")
+        guard let index = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("options:") })
+        else { return (speech, []) }
+        let line = lines.remove(at: index)
+        let list = line.drop { $0 != ":" }.dropFirst()
+        let options = list.split(separator: "|")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .prefix(6)
+        let reply = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (reply.isEmpty ? "Which one?" : reply, Array(options))
     }
 
     // MARK: Calendar and weather
