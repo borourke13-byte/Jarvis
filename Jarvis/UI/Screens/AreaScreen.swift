@@ -67,6 +67,16 @@ struct WaitingNote: View {
 enum Sprinklers {
     /// The zone's name without the controller's name in front, such as
     /// "Front yard" rather than "Rain Bird Controller Front yard".
+    /// How wide a word is in the zone-name font (semibold) at a given size.
+    static func wordWidth(_ word: String, size: CGFloat) -> CGFloat {
+        #if canImport(UIKit)
+        let font = UIFont.systemFont(ofSize: size, weight: .semibold)
+        #else
+        let font = NSFont.systemFont(ofSize: size, weight: .semibold)
+        #endif
+        return ceil((word as NSString).size(withAttributes: [.font: font]).width)
+    }
+
     static func shortName(_ zone: HubEntity) -> String {
         var name = zone.name
         for prefix in ["Rain Bird Controller ", "Rain Bird ", "Rainbird "] where name.hasPrefix(prefix) {
@@ -231,8 +241,9 @@ struct SprinklersTile: View {
                     // One name size for the whole tile, small enough that the
                     // longest single word fits its cell without breaking.
                     let cellWidth = (space.size.width - CGFloat(columns - 1) * 6) / CGFloat(columns) - (small ? 0 : 8)
-                    let longestWord = zones.flatMap { Sprinklers.shortName($0).split(separator: " ") }.map(\.count).max() ?? 6
-                    let nameFont = max(8, min(14, tileHeight * 0.2, cellWidth / (CGFloat(longestWord) * 0.62)))
+                    let widest = zones.flatMap { Sprinklers.shortName($0).split(separator: " ") }
+                        .map { Sprinklers.wordWidth(String($0), size: 10) }.max() ?? 40
+                    let nameFont = max(7, min(14, tileHeight * 0.2, 10 * (cellWidth - 2) / max(widest, 1)))
                     VStack(alignment: .leading, spacing: 8) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                             ForEach(zones) { zone in
@@ -284,7 +295,7 @@ struct ZoneMiniTile: View {
     /// The drop fills what's left above the name.
     private var iconScale: CGFloat {
         // Room for two lines of name under the drop.
-        let room = height - (showName ? nameSize * 2.4 + 3 : 0) - 6
+        let room = height - (showName ? nameSize * (boxed ? 2.4 : 3.6) + 3 : 0) - 6
         return max(0.55, min(1.6, room / 22))
     }
 
@@ -303,7 +314,7 @@ struct ZoneMiniTile: View {
                     .font(.system(size: nameSize, weight: .semibold))
                     .foregroundStyle(watering ? Theme.text : Theme.secondary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(2)
+                    .lineLimit(boxed ? 2 : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
