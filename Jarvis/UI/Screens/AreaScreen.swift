@@ -225,11 +225,11 @@ struct SprinklersTile: View {
                     // Zone tiles grow to fill the tile's height. A one-cell tile
                     // shows bare drops, so they may shrink below a box's size.
                     let fill = (space.size.height - reserved - CGFloat(rows - 1) * 6) / CGFloat(max(rows, 1))
-                    let tileHeight = small ? max(16, min(40, fill)) : max(30, min(130, fill))
+                    let tileHeight = small ? max(28, min(44, fill)) : max(30, min(130, fill))
                     VStack(alignment: .leading, spacing: 8) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                             ForEach(zones) { zone in
-                                ZoneMiniTile(zone: zone, winterized: winter, showName: !small, boxed: !small, height: tileHeight)
+                                ZoneMiniTile(zone: zone, winterized: winter, showName: true, boxed: !small, height: tileHeight)
                             }
                         }
                         if !extras.isEmpty {
@@ -260,16 +260,24 @@ struct ZoneMiniTile: View {
     var boxed = true
     var height: CGFloat = 32
 
+    /// The name's size follows the zone tile's height, so it stays readable
+    /// on a big tile and still fits on a one-cell tile (Brian, 2026-12-03:
+    /// names under the zones, sized to the tile).
+    private var nameSize: CGFloat {
+        guard showName else { return 0 }
+        return max(8, min(14, height * 0.22))
+    }
+
+    /// The drop fills what's left above the name.
     private var iconScale: CGFloat {
-        height >= 90 ? 1.6 : (height >= 50 ? 1.2 : (boxed ? 1 : min(1, height / 24)))
+        let room = height - nameSize - (showName ? 4 : 0) - 4
+        return max(0.55, min(1.6, room / 22))
     }
 
     var body: some View {
         let watering = zone.state == "on"
-        let big = height >= 50
-        let layout = big ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
-            if !showName || big { Spacer(minLength: 0) }
+        VStack(spacing: showName ? 3 : 0) {
+            Spacer(minLength: 0)
             ZoneDrop(watering: watering, winterized: winterized && !watering)
                 .frame(width: 22, height: 22)
                 .scaleEffect(iconScale)
@@ -278,10 +286,10 @@ struct ZoneMiniTile: View {
                 .frame(width: 22 * iconScale, height: 22 * iconScale)
             if showName {
                 Text(Sprinklers.shortName(zone))
-                    .font(.system(size: height >= 90 ? 14 : (big ? 12 : 11), weight: .semibold))
+                    .font(.system(size: nameSize, weight: .semibold))
                     .foregroundStyle(watering ? Theme.text : Theme.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.6)
             }
             Spacer(minLength: 0)
         }
