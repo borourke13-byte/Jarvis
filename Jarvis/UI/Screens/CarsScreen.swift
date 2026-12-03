@@ -213,12 +213,15 @@ struct CarCard: View {
                     }
                 }
                 gap
-                FuelGauge(part: fuelPart, range: range)
-                gap
-                Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(rows >= 2 ? 2 : 1)
+                // A one-cell tile has room for the fuel only.
+                FuelGauge(part: fuelPart, range: size.isExpanded ? range : nil, showBar: size.isExpanded)
+                if size.isExpanded {
+                    gap
+                    Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(rows >= 2 ? 2 : 1)
+                }
                 if !warnings.isEmpty {
                     gap
                     Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
@@ -289,6 +292,7 @@ struct CarCard: View {
 struct FuelGauge: View {
     let part: HubEntity?
     let range: String?
+    var showBar = true
 
     var body: some View {
         let percent = part.flatMap { $0["unit_of_measurement"]?.string == "%" ? Double($0.state) : nil }
@@ -296,7 +300,7 @@ struct FuelGauge: View {
             Image(systemName: "fuelpump.fill")
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
-            if let percent {
+            if let percent, showBar {
                 Capsule().fill(Color.white.opacity(0.1))
                     .frame(height: 6)
                     .overlay(alignment: .leading) {
@@ -306,10 +310,16 @@ struct FuelGauge: View {
                                 .frame(width: bar.size.width * min(max(percent / 100, 0), 1))
                         }
                     }
-                    .frame(maxWidth: 140)
+                    .frame(minWidth: 24, maxWidth: 140)
                 Text("\(Int(percent.rounded()))%")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.text)
+                    .fixedSize()
+            } else if let percent {
+                Text("\(Int(percent.rounded()))%")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize()
             } else if let fuel = Cars.reading(part) {
                 Text(fuel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
             }

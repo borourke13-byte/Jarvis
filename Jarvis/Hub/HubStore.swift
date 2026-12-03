@@ -409,7 +409,15 @@ final class HubStore {
 
     func refreshCalendar() async {
         // Family events only: the Rain Bird's watering schedule is a calendar too.
-        let calendars = list("calendar").filter { platforms[$0.entityId] != "rainbird" }
+        // A calendar the hub marks unavailable can't be read, so it's skipped;
+        // if another calendar (such as a CalDAV one) works, its events show.
+        let allCalendars = list("calendar").filter { platforms[$0.entityId] != "rainbird" }
+        let calendars = allCalendars.filter { $0.state != "unavailable" }
+        if calendars.isEmpty && !allCalendars.isEmpty {
+            calendarFailures += 1
+            calendarsUnavailable = upcomingEvents.isEmpty
+            return
+        }
         guard !calendars.isEmpty else {
             upcomingEvents = []
             calendarsUnavailable = false

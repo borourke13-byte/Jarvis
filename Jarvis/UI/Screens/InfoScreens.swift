@@ -212,8 +212,8 @@ struct CalendarScreen: View {
             WaitingNote(empty: "No calendars found in the hub.")
         } else if hub.calendarsUnavailable {
             NotConnectedNote(
-                title: "The hub can't reach the family calendar",
-                detail: "The hub reports the iCloud calendar as unavailable, so there are no events to show. Once it's reconnected on the hub, events come back here by themselves."
+                title: "Calendar is paused on the hub",
+                detail: "The hub's iCloud calendar connection drops now and then and usually comes back on its own. Events return here by themselves as soon as it does."
             )
         } else if !hub.calendarLoaded {
             WaitingNote(empty: "Loading the calendar…")

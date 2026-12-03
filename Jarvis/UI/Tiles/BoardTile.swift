@@ -19,6 +19,7 @@ struct BoardTile: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.heading)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
                 if let status = TileStatus.text(area, hub) {
                     Text(status)
@@ -31,13 +32,14 @@ struct BoardTile: View {
                     .foregroundStyle(Theme.secondary.opacity(0.6))
             }
             tileContent
-                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 .clipped()
         }
         .padding(18)
         // Exactly the space the board gives it: content that doesn't fit is
-        // cut off rather than pushing into the next row.
-        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+        // cut off rather than pushing into the next tile. minWidth 0 keeps a
+        // wide child from making the whole tile wider than its cell.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background {
             ZStack(alignment: .topTrailing) {
                 Theme.tile
@@ -150,9 +152,10 @@ struct ClimateTile: View {
             let heating = thermostat["hvac_action"]?.string == "heating"
             let details = size.height >= 2 || size.width >= 2
             GeometryReader { space in
-                let buttonSize: CGFloat = 44 * min(size.scale, 1.3)
+                // Buttons shrink on a narrow tile so the dial and both buttons fit.
+                let buttonSize: CGFloat = max(30, min(44 * min(size.scale, 1.3), (space.size.width - 72 - 12) / 2))
                 let textRoom: CGFloat = details && size.width < 2 ? 46 : 0
-                let dial = max(80, min(space.size.height - textRoom, space.size.width - buttonSize * 2 - 24, 300))
+                let dial = max(56, min(space.size.height - textRoom, space.size.width - buttonSize * 2 - 12, 300))
                 let layout = size.width >= 2 && size.height == 1
                     ? AnyLayout(HStackLayout(spacing: 18))
                     : AnyLayout(VStackLayout(spacing: 8))
@@ -223,7 +226,9 @@ struct ClimateDetails: View {
             Text(ClimateText.mode(thermostat))
                 .font(.headline)
                 .foregroundStyle(Theme.text)
-            HStack(spacing: 12) {
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            HStack(spacing: 10) {
                 if !ClimateText.target(thermostat).isEmpty {
                     Text(ClimateText.target(thermostat))
                 }
@@ -237,6 +242,7 @@ struct ClimateDetails: View {
             .font(.subheadline)
             .foregroundStyle(Theme.secondary)
             .lineLimit(1)
+            .minimumScaleFactor(0.75)
         }
     }
 }
@@ -398,13 +404,15 @@ struct SecurityTile: View {
 
     var body: some View {
         if let alarm = hub.list("alarm_control_panel").first {
-            HStack(spacing: 14) {
+            HStack(spacing: size.isExpanded ? 14 : 8) {
                 Image(systemName: alarm.state.hasPrefix("armed") ? "lock.shield.fill" : "shield")
-                    .font(.system(size: 44 * size.scale))
+                    .font(.system(size: (size.isExpanded ? 44 : 32) * size.scale))
                     .foregroundStyle(alarm.state.hasPrefix("armed") ? Theme.good : Theme.secondary)
                 Text(AlarmText.state(alarm.state))
                     .font(.system(size: 20 * size.scale, weight: .semibold))
                     .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
         } else {
             QuietTile(text: "Alarm not connected yet")
@@ -633,7 +641,7 @@ struct CamerasTile: View {
                         Button {
                             if canGoLive { live = true }
                         } label: {
-                            CameraPicture(entity: camera, refreshSeconds: 60)
+                            CameraPicture(entity: camera, refreshSeconds: 60, fill: true)
                         }
                         .buttonStyle(.plain)
                         .disabled(!canGoLive)
@@ -881,7 +889,7 @@ struct CalendarTile: View {
         if hub.list("calendar").isEmpty {
             QuietTile(text: hub.hasLoaded ? "No calendars found" : "Waiting for the hub")
         } else if hub.calendarsUnavailable {
-            QuietTile(text: "The hub can't reach the family calendar")
+            QuietTile(text: "Calendar is paused on the hub. It usually comes back on its own.")
         } else if !hub.calendarLoaded {
             QuietTile(text: "Loading the calendar…")
         } else {

@@ -13,6 +13,8 @@ struct CameraPicture: View {
     @Environment(HubStore.self) private var hub
     let entity: HubEntity
     var refreshSeconds: Double = 10
+    /// Fill all the space given (on a board tile) instead of keeping a 16:9 box.
+    var fill = false
 
     @State private var image: PlatformImage?
     @State private var fetchedAt: Date?
@@ -20,8 +22,8 @@ struct CameraPicture: View {
     var body: some View {
         // Every camera box is the same 16:9 shape, whatever its picture is.
         Rectangle().fill(Theme.raised)
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .frame(maxWidth: .infinity)
+            // 16:9 normally; on a board tile, all the space the tile gives.
+            .modifier(CameraBoxShape(fill: fill))
             .overlay {
             if let image {
                 picture(image)
@@ -91,5 +93,17 @@ struct CameraPicture: View {
         #else
         return Image(uiImage: image)
         #endif
+    }
+}
+
+/// The camera box: 16:9, or every bit of the space given when `fill` is on.
+private struct CameraBoxShape: ViewModifier {
+    let fill: Bool
+    func body(content: Content) -> some View {
+        if fill {
+            content.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        } else {
+            content.aspectRatio(16 / 9, contentMode: .fit).frame(maxWidth: .infinity)
+        }
     }
 }

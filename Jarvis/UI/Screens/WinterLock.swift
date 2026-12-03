@@ -74,11 +74,13 @@ struct WinterPanel: View {
     var body: some View {
         let locked = WinterLock.isOn(hub)
         Panel(padding: 20) {
-            HStack(spacing: 14) {
+            // The button sits under the words, so the words get the full
+            // width on a phone instead of a narrow column.
+            HStack(alignment: .top, spacing: 14) {
                 Image(systemName: locked ? "snowflake" : "sun.max")
                     .font(.system(size: 34))
                     .foregroundStyle(locked ? Theme.accent : Theme.warm)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(locked ? "Winterized" : "In service")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Theme.text)
@@ -88,15 +90,15 @@ struct WinterPanel: View {
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if locked {
+                        Button("Take out of winter mode") { showingPin = true }
+                            .buttonStyle(.bordered)
+                    } else {
+                        Button("Winterize") { Task { await WinterLock.turnOn(hub) } }
+                            .buttonStyle(.bordered)
+                    }
                 }
-                Spacer()
-                if locked {
-                    Button("Take out of winter mode") { showingPin = true }
-                        .buttonStyle(.bordered)
-                } else {
-                    Button("Winterize") { Task { await WinterLock.turnOn(hub) } }
-                        .buttonStyle(.bordered)
-                }
+                Spacer(minLength: 0)
             }
         }
         .task(id: hub.hasLoaded) { await WinterLock.setUpIfNeeded(hub) }
