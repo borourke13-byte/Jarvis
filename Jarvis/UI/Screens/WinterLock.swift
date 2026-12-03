@@ -120,6 +120,7 @@ struct WinterPanel: View {
         .task(id: hub.hasLoaded) { await WinterLock.setUpIfNeeded(hub) }
         .sheet(isPresented: $showingPin) {
             WinterPinSheet(done: { showingPin = false })
+                .presentationBackground(Theme.ground)
                 .environment(hub)
                 .preferredColorScheme(.dark)
         }
