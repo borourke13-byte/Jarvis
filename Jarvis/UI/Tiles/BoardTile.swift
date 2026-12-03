@@ -153,9 +153,14 @@ struct ClimateTile: View {
             let details = size.height >= 2 || size.width >= 2
             GeometryReader { space in
                 // Buttons shrink on a narrow tile so the dial and both buttons fit.
-                let buttonSize: CGFloat = max(30, min(44 * min(size.scale, 1.3), (space.size.width - 72 - 12) / 2))
+                // The row is button, spacing, dial, spacing, button (24 pt of spacing in all).
+                let buttonSize: CGFloat = max(30, min(44 * min(size.scale, 1.3), (space.size.width - 72 - 24) / 2))
                 let textRoom: CGFloat = details && size.width < 2 ? 46 : 0
-                let dial = max(56, min(space.size.height - textRoom, space.size.width - buttonSize * 2 - 12, 300))
+                // Side by side with the details, the dial group takes at most
+                // about 55% of the width so the words beside it fit.
+                let beside = size.width >= 2 && size.height == 1
+                let rowWidth = beside ? space.size.width * 0.55 : space.size.width
+                let dial = max(56, min(space.size.height - textRoom, rowWidth - buttonSize * 2 - 24, 300))
                 let layout = size.width >= 2 && size.height == 1
                     ? AnyLayout(HStackLayout(spacing: 18))
                     : AnyLayout(VStackLayout(spacing: 8))
@@ -173,7 +178,7 @@ struct ClimateTile: View {
                             ClimateControl.nudge(hub, thermostat, by: 1)
                         }
                     }
-                    .frame(maxWidth: size.width >= 2 && size.height == 1 ? dial + buttonSize * 2 + 40 : .infinity)
+                    .frame(maxWidth: beside ? dial + buttonSize * 2 + 24 : .infinity)
                     .disabled(thermostat.isOffline || target == nil)
                     if details {
                         ClimateDetails(thermostat: thermostat)

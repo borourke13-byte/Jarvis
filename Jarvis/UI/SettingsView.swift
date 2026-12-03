@@ -53,7 +53,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Family homes")
                 } footer: {
-                    Text("For family who live somewhere other than this house. Anyone whose iPhone is at that address is shown there by the name you give it, such as "Gi's Home". Press Return to save.")
+                    Text("For family who live somewhere other than this house. Anyone whose iPhone is at that address is shown there by the name you give it, such as \u{201C}Gi's Home\u{201D}. Press Return to save.")
                 }
             }
 

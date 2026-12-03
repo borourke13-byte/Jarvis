@@ -28,7 +28,7 @@ final class FamilyPlaces {
     private static let namesKey = "familyHomeNames"
     /// Homes Brian gave in chat (2026-12-02), used until changed in Settings.
     private static let starting: [String: (address: String, name: String)] = [
-        "Gillian": ("195 Southern Valley Ct, Ohio", "Gi's Home"),
+        "Gillian": ("195 Southern Valley Ct, Mars, PA", "Gi's Home"),
     ]
     /// Within this many meters of someone's home counts as home.
     private static let homeRadius: CLLocationDistance = 200
@@ -36,8 +36,8 @@ final class FamilyPlaces {
     private init() {
         homeAddresses = (UserDefaults.standard.dictionary(forKey: Self.key) as? [String: String]) ?? [:]
         homeNames = (UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String]) ?? [:]
-        for (person, home) in Self.starting where homeAddresses[person] == nil {
-            homeAddresses[person] = home.address
+        for (person, home) in Self.starting {
+            if homeAddresses[person] == nil { homeAddresses[person] = home.address }
             if homeNames[person] == nil { homeNames[person] = home.name }
         }
         for (name, address) in homeAddresses { locateHome(name, address) }
