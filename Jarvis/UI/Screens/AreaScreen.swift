@@ -243,12 +243,18 @@ struct SprinklersTile: View {
                     let cellWidth = (space.size.width - CGFloat(columns - 1) * 6) / CGFloat(columns) - (small ? 0 : 8)
                     let widest = zones.flatMap { Sprinklers.shortName($0).split(separator: " ") }
                         .map { Sprinklers.wordWidth(String($0), size: 10) }.max() ?? 40
-                    let nameFont = max(7, min(14, tileHeight * 0.2, 10 * (cellWidth - 2) / max(widest, 1)))
+                    // When every name fits on one line (such as "Zone 1"), the
+                    // text can be larger since it needs only one line.
+                    let longestName = zones.map { Sprinklers.wordWidth(Sprinklers.shortName($0), size: 10) }.max() ?? 40
+                    let oneLine = min(14, tileHeight * 0.3, 10 * (cellWidth - 4) / max(longestName, 1))
+                    let wrapped = max(7, min(14, tileHeight * 0.2, 10 * (cellWidth - 4) / max(widest, 1)))
+                    let fitsOneLine = oneLine >= 9
+                    let nameFont = fitsOneLine ? oneLine : wrapped
                     VStack(alignment: .leading, spacing: 8) {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                             ForEach(zones) { zone in
                                 ZoneMiniTile(zone: zone, winterized: winter, showName: true, boxed: !small, height: tileHeight,
-                                             fontSize: nameFont)
+                                             fontSize: nameFont, nameLines: fitsOneLine ? 1 : (small ? 3 : 2))
                             }
                         }
                         if !extras.isEmpty {
@@ -280,6 +286,8 @@ struct ZoneMiniTile: View {
     var height: CGFloat = 32
     /// The name size chosen by the tile for all its zones, so they match.
     var fontSize: CGFloat? = nil
+    /// How many lines the names may take, so the drop leaves room for them.
+    var nameLines: Int? = nil
 
     /// The name's size follows the zone tile's height, so it stays readable
     /// on a big tile and still fits on a one-cell tile (Brian, 2026-12-03:
@@ -295,7 +303,8 @@ struct ZoneMiniTile: View {
     /// The drop fills what's left above the name.
     private var iconScale: CGFloat {
         // Room for two lines of name under the drop.
-        let room = height - (showName ? nameSize * (boxed ? 2.4 : 3.6) + 3 : 0) - 6
+        let lines = CGFloat(nameLines ?? (boxed ? 2 : 3))
+        let room = height - (showName ? nameSize * 1.2 * lines + 3 : 0) - 6
         return max(0.55, min(1.6, room / 22))
     }
 
@@ -314,7 +323,7 @@ struct ZoneMiniTile: View {
                     .font(.system(size: nameSize, weight: .semibold))
                     .foregroundStyle(watering ? Theme.text : Theme.secondary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(boxed ? 2 : 3)
+                    .lineLimit(nameLines ?? (boxed ? 2 : 3))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
