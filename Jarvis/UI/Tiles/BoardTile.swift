@@ -283,8 +283,7 @@ struct SetPointDial: View {
     let color: Color
 
     var body: some View {
-        // The set point inside the ring, and the indoor temperature under it,
-        // outside the ring, so neither has to squeeze in.
+        // The set point inside the ring.
         VStack(spacing: 2) {
             ZStack {
                 Circle()
@@ -309,11 +308,7 @@ struct SetPointDial: View {
             }
             .aspectRatio(1, contentMode: .fit)
             .padding(5)
-            Text("Inside \(formatTemperature(current))")
-                .font(.footnote)
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            // No indoor temperature under the ring (Brian, 2026-12-02).
         }
         .accessibilityElement()
         .accessibilityLabel("Set to \(formatTemperature(target)), inside \(formatTemperature(current))")
