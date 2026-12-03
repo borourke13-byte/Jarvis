@@ -277,31 +277,38 @@ struct SetPointDial: View {
     let color: Color
 
     var body: some View {
-        ZStack {
-            Circle()
-                .trim(from: 0, to: 0.75)
-                .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                .rotationEffect(.degrees(135))
-            Circle()
-                .trim(from: 0, to: 0.75 * fraction)
-                .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                .rotationEffect(.degrees(135))
-                .shadow(color: color, radius: 6)
-            GeometryReader { space in
-                let side = min(space.size.width, space.size.height)
-                VStack(spacing: 0) {
+        // The set point inside the ring, and the indoor temperature under it,
+        // outside the ring, so neither has to squeeze in.
+        VStack(spacing: 2) {
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 0.75)
+                    .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                Circle()
+                    .trim(from: 0, to: 0.75 * fraction)
+                    .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .rotationEffect(.degrees(135))
+                    .shadow(color: color, radius: 6)
+                GeometryReader { space in
+                    let side = min(space.size.width, space.size.height)
                     Text(formatTemperature(target))
-                        .font(.system(size: side * 0.3, weight: .bold, design: .rounded))
+                        .font(.system(size: side * 0.32, weight: .bold, design: .rounded))
                         .foregroundStyle(Theme.text)
-                        .minimumScaleFactor(0.6)
-                    Text("inside \(formatTemperature(current))")
-                        .font(.system(size: max(11, side * 0.1)))
-                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, side * 0.14)
+                        .frame(width: space.size.width, height: space.size.height)
                 }
-                .frame(width: space.size.width, height: space.size.height)
             }
+            .aspectRatio(1, contentMode: .fit)
+            .padding(5)
+            Text("Inside \(formatTemperature(current))")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
         }
-        .padding(5)
         .accessibilityElement()
         .accessibilityLabel("Set to \(formatTemperature(target)), inside \(formatTemperature(current))")
     }
