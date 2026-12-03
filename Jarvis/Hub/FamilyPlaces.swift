@@ -14,6 +14,9 @@ final class FamilyPlaces {
     /// keyed by first name: ["Gillian": "street, town, state"]. Set in
     /// Settings and saved on this device.
     private(set) var homeAddresses: [String: String]
+    /// What to call each of those homes, such as "Gi's Home". Anyone whose
+    /// phone is there is shown at that name.
+    private(set) var homeNames: [String: String]
     private var homeSpots: [String: CLLocation] = [:]
     private var streetNames: [String: String] = [:]
     @ObservationIgnored private var pending: Set<String> = []
@@ -22,11 +25,21 @@ final class FamilyPlaces {
     @ObservationIgnored private var working = false
 
     private static let key = "familyHomes"
+    private static let namesKey = "familyHomeNames"
+    /// Homes Brian gave in chat (2026-12-02), used until changed in Settings.
+    private static let starting: [String: (address: String, name: String)] = [
+        "Gillian": ("195 Southern Valley Ct, Ohio", "Gi's Home"),
+    ]
     /// Within this many meters of someone's home counts as home.
     private static let homeRadius: CLLocationDistance = 200
 
     private init() {
         homeAddresses = (UserDefaults.standard.dictionary(forKey: Self.key) as? [String: String]) ?? [:]
+        homeNames = (UserDefaults.standard.dictionary(forKey: Self.namesKey) as? [String: String]) ?? [:]
+        for (person, home) in Self.starting where homeAddresses[person] == nil {
+            homeAddresses[person] = home.address
+            if homeNames[person] == nil { homeNames[person] = home.name }
+        }
         for (name, address) in homeAddresses { locateHome(name, address) }
     }
 
@@ -38,6 +51,25 @@ final class FamilyPlaces {
         if !trimmed.isEmpty { locateHome(name, trimmed) }
     }
 
+    func setHomeName(_ label: String, for name: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        homeNames[name] = trimmed.isEmpty ? nil : trimmed
+        UserDefaults.standard.set(homeNames, forKey: Self.namesKey)
+    }
+
+    /// "Gi's Home" for Gillian's, or "Gillian's home" when no name was given.
+    func homeName(for person: String) -> String {
+        homeNames[person] ?? "\(person)'s home"
+    }
+
+    /// The family home (other than this house) the entity is at, if any.
+    private func familyHome(at here: CLLocation) -> String? {
+        homeSpots
+            .filter { here.distance(from: $0.value) <= Self.homeRadius }
+            .min { here.distance(from: $0.value) < here.distance(from: $1.value) }?
+            .key
+    }
+
     func isHome(_ entity: HubEntity, name: String) -> Bool {
         if entity.state == "home" { return true }
         guard let spot = homeSpots[name], let here = location(entity) else { return false }
@@ -46,7 +78,11 @@ final class FamilyPlaces {
 
     /// "Home", a named place from the hub (such as "Work"), or the address.
     func whereabouts(_ entity: HubEntity, name: String) -> String {
-        if isHome(entity, name: name) { return "Home" }
+        if entity.state == "home" { return "Home" }
+        // At a family member's home: its name, such as "Gi's Home".
+        if let here = location(entity), let person = familyHome(at: here) {
+            return homeName(for: person)
+        }
         switch entity.state {
         case "unavailable", "unknown": return "Unknown"
         case "not_home": break

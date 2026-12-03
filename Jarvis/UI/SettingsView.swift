@@ -53,7 +53,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Family homes")
                 } footer: {
-                    Text("For family who live somewhere other than this house. When their iPhone is at that address, Jarvis shows them as home. Press Return to save.")
+                    Text("For family who live somewhere other than this house. Anyone whose iPhone is at that address is shown there by the name you give it, such as "Gi's Home". Press Return to save.")
                 }
             }
 
@@ -103,6 +103,7 @@ struct SettingsView: View {
 struct FamilyHomeField: View {
     let name: String
     @State private var address = ""
+    @State private var label = ""
 
     var body: some View {
         TextField("\(name)'s home address, if not here", text: $address)
@@ -113,5 +114,15 @@ struct FamilyHomeField: View {
                     FamilyPlaces.shared.setHome(address, for: name)
                 }
             }
+        if !address.isEmpty {
+            TextField("What to call it, such as \(name)'s home", text: $label)
+                .onAppear { label = FamilyPlaces.shared.homeNames[name] ?? "" }
+                .onSubmit { FamilyPlaces.shared.setHomeName(label, for: name) }
+                .onDisappear {
+                    if label != (FamilyPlaces.shared.homeNames[name] ?? "") {
+                        FamilyPlaces.shared.setHomeName(label, for: name)
+                    }
+                }
+        }
     }
 }
