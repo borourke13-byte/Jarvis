@@ -215,6 +215,8 @@ struct CalendarScreen: View {
                 title: "The hub can't reach the family calendar",
                 detail: "The hub reports the iCloud calendar as unavailable, so there are no events to show. Once it's reconnected on the hub, events come back here by themselves."
             )
+        } else if !hub.calendarLoaded {
+            WaitingNote(empty: "Loading the calendar…")
         } else {
             HStack {
                 RoundButton(symbol: "chevron.left", label: "Previous month", size: 36) { step(-1) }

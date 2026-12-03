@@ -875,6 +875,8 @@ struct CalendarTile: View {
             QuietTile(text: hub.hasLoaded ? "No calendars found" : "Waiting for the hub")
         } else if hub.calendarsUnavailable {
             QuietTile(text: "The hub can't reach the family calendar")
+        } else if !hub.calendarLoaded {
+            QuietTile(text: "Loading the calendar…")
         } else {
             CalendarMonthTile(events: hub.upcomingEvents)
         }

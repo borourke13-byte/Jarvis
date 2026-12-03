@@ -42,6 +42,11 @@ final class HubStore {
     private(set) var upcomingEvents: [CalendarEvent] = []
     /// True when the hub has calendars but none of them could be read.
     private(set) var calendarsUnavailable = false
+    /// Calendar reads that failed in a row. One slow or failed read right
+    /// after the hub starts isn't worth an error on the board.
+    private var calendarFailures = 0
+    /// Whether the calendar has been read at least once since connecting.
+    private(set) var calendarLoaded = false
     private(set) var forecast: [ForecastDay] = []
     private(set) var lastReply: String?
     /// Which connector made each entity (for example "tryfi"), and which
@@ -192,7 +197,9 @@ final class HubStore {
             while !Task.isCancelled, gen == self.generation {
                 await self.refreshCalendar()
                 await self.refreshForecast()
-                try? await Task.sleep(nanoseconds: 15 * 60 * 1_000_000_000)
+                // Try again soon after a failed calendar read, otherwise every 15 minutes.
+                let wait: UInt64 = self.calendarFailures > 0 ? 30 : 15 * 60
+                try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             }
         }
     }
@@ -406,6 +413,7 @@ final class HubStore {
         guard !calendars.isEmpty else {
             upcomingEvents = []
             calendarsUnavailable = false
+            calendarLoaded = true
             return
         }
         // From the start of today, six weeks ahead: enough for a month view.
@@ -423,7 +431,9 @@ final class HubStore {
             ]
             let data: Data
             do {
-                data = try await restGet(path, query: query)
+                // iCloud can take a while to answer the first read after
+                // the hub starts, so the calendar gets more time than other reads.
+                data = try await restGet(path, query: query, timeout: 45)
             } catch {
                 check.append("\(calendar.entityId) state=\(calendar.state) request failed: \(error)")
                 continue
@@ -457,8 +467,17 @@ final class HubStore {
                 ))
             }
         }
-        upcomingEvents = events.sorted { $0.start < $1.start }
-        calendarsUnavailable = readable == 0
+        if readable == 0 {
+            calendarFailures += 1
+            // Keep what was shown before, and only say the calendar can't be
+            // reached once it has failed twice in a row.
+            calendarsUnavailable = calendarFailures >= 2 && upcomingEvents.isEmpty
+        } else {
+            calendarFailures = 0
+            calendarsUnavailable = false
+            calendarLoaded = true
+            upcomingEvents = events.sorted { $0.start < $1.start }
+        }
         check.append("total shown=\(upcomingEvents.count) calendars=\(calendars.count)")
         if let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
@@ -499,7 +518,7 @@ final class HubStore {
 
     // MARK: Plain web requests (calendar events, camera pictures)
 
-    func restGet(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+    func restGet(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 15) async throws -> Data {
         guard let base = settings.baseURL, let token = settings.token,
               var parts = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         else { throw HubError.notSetUp }
@@ -507,7 +526,7 @@ final class HubStore {
         guard let url = parts.url else { throw HubError.notSetUp }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw HubError.hub("The hub answered with code \(http.statusCode).")
