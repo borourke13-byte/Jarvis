@@ -80,6 +80,7 @@ final class FamilyPlaces {
     func whereabouts(_ entity: HubEntity, name: String) -> String {
         if entity.state == "home" { return "Home" }
         // At a family member's home: its name, such as "Gi's Home".
+        if let here = location(entity) { writeCheck(entity, name: name, here: here) }
         if let here = location(entity), let person = familyHome(at: here) {
             return homeName(for: person)
         }
@@ -93,6 +94,36 @@ final class FamilyPlaces {
         if let street = streetNames[key] { return street }
         lookUpStreet(key, here)
         return "Away"
+    }
+
+    /// Temporary: for each person, how far their phone is from each family
+    /// home and how fresh the hub's reading is (no positions), in
+    /// Application Support/Jarvis/family-check.txt, to sort out "Gi's Home".
+    @ObservationIgnored private var checkLines: [String: String] = [:]
+    private func writeCheck(_ entity: HubEntity, name: String, here: CLLocation) {
+        let now = Date()
+        func age(_ date: Date?) -> String {
+            date.map { "\(Int(now.timeIntervalSince($0) / 60)) min" } ?? "-"
+        }
+        let distances = homeSpots.keys.sorted().map { "\($0)=\(Int(here.distance(from: homeSpots[$0]!))) m" }
+        let line = [
+            "\(name) (\(entity.entityId))",
+            "state=\(entity.state)",
+            "distance to homes: \(distances.isEmpty ? "homes not located yet" : distances.joined(separator: ", "))",
+            "gps_accuracy=\(entity["gps_accuracy"]?.double.map { "\(Int($0)) m" } ?? "-")",
+            "low_power_mode=\(entity["low_power_mode"]?.bool.map { "\($0)" } ?? "-")",
+            "device_status=\(entity["device_status"]?.string ?? "-")",
+            "updated \(age(entity.lastUpdated)) ago, changed \(age(entity.lastChanged)) ago",
+        ].joined(separator: " | ")
+        // Rewrite only when something changed (ages count in whole minutes).
+        if checkLines[name] == line { return }
+        checkLines[name] = line
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stamp = "written " + ISO8601DateFormatter().string(from: now)
+        try? ([stamp] + checkLines.keys.sorted().compactMap { checkLines[$0] }).joined(separator: "\n")
+            .write(to: folder.appendingPathComponent("family-check.txt"), atomically: true, encoding: .utf8)
     }
 
     private func location(_ entity: HubEntity) -> CLLocation? {
