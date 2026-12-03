@@ -101,14 +101,23 @@ enum Lighting {
     static func symbol(_ hub: HubStore, _ entity: HubEntity) -> String {
         let on = entity.state == "on"
         let name = entity.name.lowercased()
-        if name.contains("oven") { return "oven.fill" }
+        if isOven(entity) { return "oven.fill" }
         if hub.platforms[entity.entityId] == "tryfi" || name.contains("collar") { return "pawprint.fill" }
         if entity.domain == "switch" { return on ? "powerplug.fill" : "powerplug" }
         return on ? "lightbulb.fill" : "lightbulb"
     }
 
-    /// A short label for a small tile: "Oven light" reads "Oven".
+    /// The light over the range ("Range Light" in the hub). Brian calls it
+    /// the oven light.
+    static func isOven(_ entity: HubEntity) -> Bool {
+        let text = (entity.name + " " + entity.entityId).lowercased()
+        return ["oven", "range", "stove"].contains { text.contains($0) }
+    }
+
+    /// A short label for a small tile: "Range Light" reads "Oven",
+    /// "Benji Collar light" reads "Collar".
     static func shortName(_ hub: HubStore, _ entity: HubEntity) -> String {
+        if isOven(entity) { return "Oven" }
         if hub.platforms[entity.entityId] == "tryfi" || entity.name.lowercased().contains("collar") {
             return "Collar"
         }
