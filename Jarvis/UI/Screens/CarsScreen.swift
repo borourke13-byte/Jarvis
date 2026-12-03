@@ -317,16 +317,19 @@ struct FuelGauge: View {
     var showBar = true
 
     var body: some View {
-        // The range sits beside the fuel when it fits, and on its own line
-        // under it when the tile is narrow, so it's never cut short.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                fuel
-                if let range { rangeText("· \(range)") }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) { fuel }
-                if let range { rangeText("\(range) range") }
+        // Every car shows its range the same way (Brian, 2026-12-02): on its
+        // own line under the fuel bar, or beside the fuel on a one-cell tile.
+        Group {
+            if showBar {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) { fuel }
+                    if let range { rangeText("\(range) range") }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    fuel
+                    if let range { rangeText("· \(range)") }
+                }
             }
         }
         .accessibilityElement(children: .combine)
