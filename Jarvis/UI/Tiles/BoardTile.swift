@@ -1156,11 +1156,11 @@ struct FamilyMiniMap: View {
             // Same as the Family screen: a bubble for two or more at one
             // place (all their names in it), a single face for someone alone.
             ForEach(groups) { group in
-                let below = FamilyMarker.goesBelow(group, among: groups, proxy: proxy, compact: true) && cameraTick >= 0
+                let placement = cameraTick >= 0 ? FamilyMarker.placement(group, among: groups, proxy: proxy, compact: true) : .init()
                 let alone = group.members[0]
                 Annotation(group.members.count == 1 ? (pets.contains(alone) ? FamilyList.petName(alone) : FamilyList.personName(alone)) : "",
-                           coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, below: below)) {
-                    FamilyMarker(group: group, pets: pets, place: "", focused: nil, below: below, compact: true)
+                           coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, placement)) {
+                    FamilyMarker(group: group, pets: pets, place: "", focused: nil, placement: placement, compact: true)
                 }
             }
         }

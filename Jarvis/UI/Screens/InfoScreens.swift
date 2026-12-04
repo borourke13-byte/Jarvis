@@ -312,8 +312,8 @@ struct FamilyScreen: View {
                 set: { camera = $0 }
             )) {
                 ForEach(groups) { group in
-                    let below = FamilyMarker.goesBelow(group, among: groups, proxy: proxy, compact: false) && cameraTick >= 0
-                    Annotation("", coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, below: below)) {
+                    let placement = cameraTick >= 0 ? FamilyMarker.placement(group, among: groups, proxy: proxy, compact: false) : .init()
+                    Annotation("", coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, placement)) {
                         FamilyMarker(
                             group: group,
                             pets: pets,
@@ -321,7 +321,7 @@ struct FamilyScreen: View {
                                 ? FamilyList.whereabouts(group.members[0], isPet: true)
                                 : FamilyList.whereabouts(group.members[0]),
                             focused: focused,
-                            below: below,
+                            placement: placement,
                             compact: false
                         )
                         .onTapGesture { focus(on: group.members[0], everyone: located) }
@@ -415,6 +415,8 @@ struct PlaceBubble: View {
     let focused: String?
     /// Hangs under the spot (point up) when above it would cover someone.
     var below = false
+    /// Sideways shift of the panel so it clears a neighbour; the point stays on the spot.
+    var shift: CGFloat = 0
     /// Smaller faces and names for the board's Family tile.
     var compact = false
 
@@ -425,9 +427,9 @@ struct PlaceBubble: View {
             if below {
                 spot.padding(.bottom, 1)
                 BubbleTail().rotation(.degrees(180)).fill(Self.fill).frame(width: compact ? 12 : 18, height: compact ? 8 : 12)
-                panel
+                panel.offset(x: shift)
             } else {
-                panel
+                panel.offset(x: shift)
                 BubbleTail().fill(Self.fill).frame(width: compact ? 12 : 18, height: compact ? 8 : 12)
                 spot.padding(.top, 1)
             }
@@ -478,7 +480,7 @@ struct FamilyMarker: View {
     let pets: [HubEntity]
     let place: String
     let focused: String?
-    let below: Bool
+    let placement: Placement
     let compact: Bool
 
     var body: some View {
@@ -487,12 +489,12 @@ struct FamilyMarker: View {
             FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: compact ? 20 : 32)
                 .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
         } else {
-            PlaceBubble(members: group.members, pets: pets, place: place, focused: focused, below: below, compact: compact)
+            PlaceBubble(members: group.members, pets: pets, place: place, focused: focused, below: placement.below, shift: placement.shift, compact: compact)
         }
     }
 
-    static func anchor(_ group: FamilyScreen.PinGroup, below: Bool) -> UnitPoint {
-        group.members.count == 1 ? .center : (below ? .top : .bottom)
+    static func anchor(_ group: FamilyScreen.PinGroup, _ placement: Placement) -> UnitPoint {
+        group.members.count == 1 ? .center : (placement.below ? .top : .bottom)
     }
 
     /// Roughly how much room a bubble takes on screen, in points.
@@ -500,31 +502,49 @@ struct FamilyMarker: View {
         let face: CGFloat = compact ? 20 : 32
         let gap: CGFloat = compact ? 3 : 6
         let width = CGFloat(group.members.count) * (face + gap) + (compact ? 12 : 20)
-        let height = face + (compact ? 30 : 52)
+        let height = face + (compact ? 26 : 43)
         return CGSize(width: max(width, compact ? 60 : 110), height: height)
     }
 
-    /// True when the bubble, drawn above its spot, would cover another
-    /// place's face or bubble on screen and there's more room below.
-    static func goesBelow(_ group: FamilyScreen.PinGroup, among groups: [FamilyScreen.PinGroup], proxy: MapProxy, compact: Bool) -> Bool {
-        guard group.members.count > 1, let here = proxy.convert(group.coordinate, to: .local) else { return false }
+    /// Where a bubble sits around its spot: above or below, and shifted
+    /// left or right (its point stays on the spot).
+    struct Placement: Equatable {
+        var below = false
+        /// Sideways shift of the bubble, in points (negative is left).
+        var shift: CGFloat = 0
+    }
+
+    /// Tries the bubble above, below, and shifted to either side, and picks
+    /// the spot where it covers the least of everyone else on screen.
+    static func placement(_ group: FamilyScreen.PinGroup, among groups: [FamilyScreen.PinGroup], proxy: MapProxy, compact: Bool) -> Placement {
+        guard group.members.count > 1, let here = proxy.convert(group.coordinate, to: .local) else { return Placement() }
         let size = bubbleSize(group, compact: compact)
-        let margin: CGFloat = compact ? 12 : 20
-        func hits(_ rect: CGRect) -> Int {
-            groups.filter { other in
-                guard other.id != group.id, let there = proxy.convert(other.coordinate, to: .local) else { return false }
-                let otherSize = other.members.count == 1 ? CGSize(width: margin * 2, height: margin * 2) : bubbleSize(other, compact: compact)
-                // Other bubbles stand above their spot; faces sit on it.
-                let otherRect = other.members.count == 1
-                    ? CGRect(x: there.x - otherSize.width / 2, y: there.y - otherSize.height / 2, width: otherSize.width, height: otherSize.height)
-                    : CGRect(x: there.x - otherSize.width / 2, y: there.y - otherSize.height, width: otherSize.width, height: otherSize.height)
-                return rect.intersects(otherRect)
-            }.count
+        let face: CGFloat = compact ? 24 : 38
+        // Everyone else, as rectangles: lone faces sit on their spot; other
+        // bubbles are counted where they'd stand by default (above).
+        let others: [CGRect] = groups.compactMap { other in
+            guard other.id != group.id, let there = proxy.convert(other.coordinate, to: .local) else { return nil }
+            if other.members.count == 1 {
+                return CGRect(x: there.x - face / 2, y: there.y - face / 2, width: face, height: face)
+            }
+            let otherSize = bubbleSize(other, compact: compact)
+            return CGRect(x: there.x - otherSize.width / 2, y: there.y - otherSize.height, width: otherSize.width, height: otherSize.height)
         }
-        let above = CGRect(x: here.x - size.width / 2, y: here.y - size.height, width: size.width, height: size.height)
-        let under = CGRect(x: here.x - size.width / 2, y: here.y, width: size.width, height: size.height)
-        let upHits = hits(above)
-        return upHits > 0 && hits(under) < upHits
+        func covered(_ option: Placement) -> CGFloat {
+            let rect = CGRect(x: here.x - size.width / 2 + option.shift,
+                              y: option.below ? here.y : here.y - size.height,
+                              width: size.width, height: size.height)
+            return others.reduce(0) { total, other in
+                let overlap = rect.intersection(other)
+                return total + (overlap.isNull ? 0 : overlap.width * overlap.height)
+            }
+        }
+        let side = max(0, size.width / 2 - (compact ? 14 : 22))
+        let options = [Placement(), Placement(below: true),
+                       Placement(shift: -side), Placement(shift: side),
+                       Placement(below: true, shift: -side), Placement(below: true, shift: side)]
+        // The plain spot above wins ties, so bubbles only move when they must.
+        return options.min { covered($0) < covered($1) - 0.5 } ?? Placement()
     }
 }
 
