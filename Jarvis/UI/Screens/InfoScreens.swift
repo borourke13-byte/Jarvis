@@ -252,26 +252,25 @@ struct FamilyScreen: View {
     @State private var camera: MapCameraPosition?
     /// Who the map is zoomed in on, if anyone.
     @State private var focused: String?
-    /// How tall the visible map is, in meters, so pins that would overlap at
-    /// this zoom are grouped side by side.
-    @State private var mapSpanMeters: Double = 0
-
     struct PinGroup: Identifiable {
         let id: String
         let coordinate: CLLocationCoordinate2D
         let members: [HubEntity]
     }
 
-    /// Puts everyone within `meters` of each other into one group.
-    static func groups(_ located: [HubEntity], within meters: Double) -> [PinGroup] {
-        var groups: [(spot: CLLocation, members: [HubEntity])] = []
+    /// Puts everyone at the same place into one group: the same named place
+    /// in the hub (such as home), or within 150 m of each other. The group's
+    /// bubble points at the first member's exact spot.
+    static func groups(_ located: [HubEntity]) -> [PinGroup] {
+        var groups: [(spot: CLLocation, zone: String?, members: [HubEntity])] = []
         for entity in located {
             guard let point = coordinate(entity) else { continue }
             let here = CLLocation(latitude: point.latitude, longitude: point.longitude)
-            if let index = groups.firstIndex(where: { $0.spot.distance(from: here) <= meters }) {
+            let zone = ["not_home", "unknown", "unavailable", ""].contains(entity.state) ? nil : entity.state
+            if let index = groups.firstIndex(where: { ($0.zone != nil && $0.zone == zone) || $0.spot.distance(from: here) <= 150 }) {
                 groups[index].members.append(entity)
             } else {
-                groups.append((here, [entity]))
+                groups.append((here, zone, [entity]))
             }
         }
         return groups.map { group in
@@ -308,21 +307,21 @@ struct FamilyScreen: View {
                 get: { camera ?? .region(FamilyList.mapRegion(located)) },
                 set: { camera = $0 }
             )) {
-                ForEach(Self.groups(located, within: max(150, mapSpanMeters * 0.06))) { group in
-                    Annotation(group.members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", "),
-                               coordinate: group.coordinate) {
-                        // Everyone at the same spot sits side by side, so no pin hides another.
-                        HStack(spacing: 3) {
-                            ForEach(group.members) { entity in
-                                FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId)
-                            }
-                        }
+                ForEach(Self.groups(located)) { group in
+                    Annotation("", coordinate: group.coordinate, anchor: .bottom) {
+                        PlaceBubble(
+                            members: group.members,
+                            pets: pets,
+                            place: pets.contains(group.members[0])
+                                ? FamilyList.whereabouts(group.members[0], isPet: true)
+                                : FamilyList.whereabouts(group.members[0]),
+                            focused: focused
+                        )
+                        .onTapGesture { focus(on: group.members[0], everyone: located) }
                     }
                 }
             }
-            .onMapCameraChange { context in
-                mapSpanMeters = context.region.span.latitudeDelta * 111_000
-            }
+            .mapStyle(.standard(pointsOfInterest: .excludingAll))
             .frame(height: 360)
             .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
             .overlay(alignment: .topTrailing) {
@@ -397,7 +396,67 @@ struct FamilyScreen: View {
     }
 }
 
-/// One person's or pet's pin: a person's initial, or a paw for a pet.
+/// Option A from the Family map mockups (Brian, 2026-12-04): one rounded
+/// bubble per place holding everyone there, the place name under them, and
+/// a point aimed at a glowing dot on the exact spot.
+struct PlaceBubble: View {
+    let members: [HubEntity]
+    let pets: [HubEntity]
+    let place: String
+    let focused: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    ForEach(members) { entity in
+                        FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId)
+                    }
+                }
+                Text(place)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0xC9D6E3))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color(red: 28 / 255, green: 38 / 255, blue: 50 / 255).opacity(0.95))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+            BubbleTail()
+                .fill(Color(red: 28 / 255, green: 38 / 255, blue: 50 / 255).opacity(0.95))
+                .frame(width: 18, height: 12)
+            // The exact spot.
+            Circle()
+                .fill(Theme.accent)
+                .frame(width: 10, height: 10)
+                .shadow(color: Theme.accent.opacity(0.9), radius: 5)
+                .padding(.top, 1)
+        }
+        .offset(y: 5) // centres the dot, not its bottom edge, on the location
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", ") + ", " + place)
+    }
+}
+
+struct BubbleTail: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// One person's or pet's face in a place bubble: their initial, or a paw.
 struct FamilyPin: View {
     let entity: HubEntity
     let isPet: Bool
@@ -407,15 +466,15 @@ struct FamilyPin: View {
         ZStack {
             Circle()
                 .fill(isPet ? Theme.warm : Theme.accent)
-                .frame(width: 26, height: 26)
-                .overlay(Circle().stroke(focused ? Theme.text : .white, lineWidth: focused ? 3.5 : 2.5))
+                .frame(width: 32, height: 32)
+                .overlay(Circle().stroke(focused ? Theme.text : Color.white.opacity(0.85), lineWidth: focused ? 3 : 2))
             if isPet {
                 Image(systemName: "pawprint.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(Theme.ground)
             } else {
                 Text(String(FamilyList.personName(entity).prefix(1)))
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 15, weight: .bold))
                     .foregroundStyle(Theme.ground)
             }
         }
