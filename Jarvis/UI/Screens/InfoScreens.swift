@@ -543,8 +543,12 @@ extension FamilyList {
             return MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 40.16, longitude: -83.08),
                                       span: MKCoordinateSpan(latitudeDelta: 0.03, longitudeDelta: 0.03))
         }
-        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)
-        let span = MKCoordinateSpan(latitudeDelta: max(0.03, (maxLat - minLat) * 1.4),
+        // Place bubbles stand above their spot, so leave more room at the
+        // top (35%) than at the bottom (15%) or the northernmost bubble is cut off.
+        let latSpan = max(0.03, (maxLat - minLat) * 2)
+        let center = CLLocationCoordinate2D(latitude: minLat + latSpan * 0.35,
+                                            longitude: (minLon + maxLon) / 2)
+        let span = MKCoordinateSpan(latitudeDelta: latSpan,
                                     longitudeDelta: max(0.03, (maxLon - minLon) * 1.4))
         return MKCoordinateRegion(center: center, span: span)
     }
