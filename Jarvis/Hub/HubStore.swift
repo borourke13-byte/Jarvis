@@ -31,6 +31,8 @@ struct ConnectionAttempt: Codable, Identifiable, Equatable {
     /// For a failed away attempt: how far it got, and whether a plain HTTPS
     /// request to the same address worked.
     var detail: String?
+    /// "URLSession" or "Network": which WebSocket was used.
+    var transport: String?
 }
 
 /// Holds the live connection to Home Assistant and the current state of
@@ -87,7 +89,7 @@ final class HubStore {
     /// True when the current connection goes through the away address.
     private(set) var connectedAway = false
 
-    @ObservationIgnored private var socket: URLSessionWebSocketTask?
+    @ObservationIgnored private var socket: HubSocket?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var nextId = 1
     @ObservationIgnored private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
@@ -108,6 +110,15 @@ final class HubStore {
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var attemptStarted = Date()
     @ObservationIgnored private var attemptAway = false
+    @ObservationIgnored private var attemptTransport = "URLSession"
+    /// Which WebSocket to use for the away address: the last one that
+    /// worked there, or the other one after a failure.
+    @ObservationIgnored private var awayTransport = UserDefaults.standard.string(forKey: "hubAwayTransport") ?? "URLSession" {
+        didSet { UserDefaults.standard.set(awayTransport, forKey: "hubAwayTransport") }
+    }
+    /// URLSession's WebSocket on the away address gets this long to sign in
+    /// before Jarvis switches to the other WebSocket.
+    private static let awayURLSessionTimeout: UInt64 = 6
     @ObservationIgnored private var timedOutGeneration: Int?
     @ObservationIgnored private var pingCheck: UUID?
     private static let attemptsKey = "hubConnectionAttempts"
@@ -208,20 +219,24 @@ final class HubStore {
         status = .connecting
         attemptStarted = Date()
         attemptAway = settings.useAway && settings.hasAwayAddress
-        let task = session.webSocketTask(with: url)
-        task.maximumMessageSize = 64 * 1024 * 1024 // get_states can be large
+        attemptTransport = attemptAway ? awayTransport : "URLSession"
+        let task: HubSocket = attemptTransport == "Network"
+            ? NetworkHubSocket(url: url)
+            : URLSessionHubSocket(session: session, url: url)
         socket = task
-        task.resume()
+        task.start()
         Task { await self.run(task: task, token: token, gen: gen) }
         // Give up on an address that hasn't let us sign in by then: 8 seconds
-        // for home (homeassistant.local can hang away from home), 20 for away
-        // (cellular can be slow).
-        let wait = attemptAway ? Self.awayTimeout : Self.homeTimeout
+        // for home (homeassistant.local can hang away from home); for away,
+        // 6 with URLSession (then the other WebSocket gets a turn) and 20
+        // with Network (cellular can be slow).
+        let wait = !attemptAway ? Self.homeTimeout
+            : (attemptTransport == "URLSession" ? Self.awayURLSessionTimeout : Self.awayTimeout)
         Task {
             try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             guard gen == self.generation, self.status == .connecting else { return }
             self.timedOutGeneration = gen
-            task.cancel(with: .goingAway, reason: nil)
+            task.close()
         }
     }
 
@@ -229,7 +244,7 @@ final class HubStore {
         generation += 1
         keepAliveTask?.cancel()
         refreshTask?.cancel()
-        socket?.cancel(with: .goingAway, reason: nil)
+        socket?.close()
         socket = nil
         failPending(HubError.notConnected)
     }
@@ -270,7 +285,7 @@ final class HubStore {
         }
     }
 
-    private func run(task: URLSessionWebSocketTask, token: String, gen: Int) async {
+    private func run(task: HubSocket, token: String, gen: Int) async {
         do {
             let hello = try await receive(task)
             guard hello["type"]?.string == "auth_required" else {
@@ -312,10 +327,26 @@ final class HubStore {
             }
             let reason = connectionProblem(error, away: attemptAway, timedOut: timedOut, wasConnected: wasConnected)
             status = .failed(reason)
-            record(away: attemptAway, result: wasConnected ? "Dropped: \(Self.code(error))" : (timedOut ? "No answer in \(attemptAway ? Self.awayTimeout : Self.homeTimeout) s" : Self.code(error)))
+            record(away: attemptAway, result: wasConnected ? "Dropped: \(Self.code(error))" : (timedOut ? String(format: "No answer in %.0f s", Date().timeIntervalSince(attemptStarted)) : Self.code(error)))
             if attemptAway && !wasConnected, let attempt = attempts.first?.id {
-                let taskId = task.taskIdentifier
+                let taskId = task.metricsId
                 Task { await self.investigate(attempt: attempt, taskId: taskId) }
+            }
+            // The away address failed: give the other WebSocket a turn,
+            // straight away after URLSession's (it has stalled on cellular).
+            if attemptAway && !wasConnected && settings.hasAwayAddress {
+                let tried = attemptTransport
+                awayTransport = tried == "URLSession" ? "Network" : "URLSession"
+                if tried == "URLSession" {
+                    settings.useAway = true
+                    let next = generation
+                    Task {
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        guard next == self.generation, self.status != .connected, self.status != .connecting else { return }
+                        self.connect()
+                    }
+                    return
+                }
             }
             // Off Wi-Fi only the away address can work: keep trying it.
             if network.known, !network.local, settings.hasAwayAddress {
@@ -389,10 +420,10 @@ final class HubStore {
     /// After a failed away attempt: notes how far the connection got and
     /// tries a plain HTTPS request to the same address, so Connection
     /// details shows whether the network path or the live connection is at fault.
-    private func investigate(attempt: UUID, taskId: Int) async {
+    private func investigate(attempt: UUID, taskId: Int?) async {
         try? await Task.sleep(nanoseconds: 1_000_000_000) // the timing report comes just after the cancel
         var parts: [String] = []
-        if let summary = metrics.summary(for: taskId) { parts.append(summary) }
+        if let taskId, let summary = metrics.summary(for: taskId) { parts.append(summary) }
         if let base = HubSettings.url(from: settings.awayAddress, defaultScheme: "https") {
             var request = URLRequest(url: base.appendingPathComponent("manifest.json"))
             request.timeoutInterval = 10
@@ -416,21 +447,21 @@ final class HubStore {
         let attempt = ConnectionAttempt(at: Date(), away: away,
                                         seconds: Date().timeIntervalSince(attemptStarted),
                                         network: network.known ? (network.satisfied ? (network.local ? "Wi-Fi" : "Cellular") : "None") : "",
-                                        result: result)
+                                        result: result, transport: attemptTransport)
         attempts = Array(([attempt] + attempts).prefix(10))
         if let data = try? JSONEncoder().encode(attempts) {
             UserDefaults.standard.set(data, forKey: Self.attemptsKey)
         }
     }
 
-    private func startKeepAlive(task: URLSessionWebSocketTask, gen: Int) {
+    private func startKeepAlive(task: HubSocket, gen: Int) {
         keepAliveTask?.cancel()
         keepAliveTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
                 guard !Task.isCancelled, gen == self.generation else { return }
                 task.sendPing { error in
-                    if error != nil { task.cancel(with: .abnormalClosure, reason: nil) }
+                    if error != nil { task.close() }
                 }
             }
         }
@@ -985,19 +1016,13 @@ final class HubStore {
 
     // MARK: Plumbing
 
-    private func send(_ task: URLSessionWebSocketTask, _ payload: [String: JSONValue]) async throws {
+    private func send(_ task: HubSocket, _ payload: [String: JSONValue]) async throws {
         let data = try JSONEncoder().encode(JSONValue.object(payload))
-        try await task.send(.string(String(decoding: data, as: UTF8.self)))
+        try await task.sendText(String(decoding: data, as: UTF8.self))
     }
 
-    private func receive(_ task: URLSessionWebSocketTask) async throws -> JSONValue {
-        let message = try await task.receive()
-        let data: Data
-        switch message {
-        case .string(let text): data = Data(text.utf8)
-        case .data(let bytes): data = bytes
-        @unknown default: throw HubError.unexpected("unknown message")
-        }
+    private func receive(_ task: HubSocket) async throws -> JSONValue {
+        let data = try await task.receiveData()
         return try JSONDecoder().decode(JSONValue.self, from: data)
     }
 

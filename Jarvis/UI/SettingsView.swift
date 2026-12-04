@@ -80,7 +80,7 @@ struct SettingsView: View {
                         ForEach(hub.attempts) { attempt in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(attempt.away ? "Away" : "Home") address · \(attempt.result)")
-                                Text("\(attempt.at.formatted(date: .omitted, time: .standard)) · \(String(format: "%.1f", attempt.seconds)) s\(attempt.network.isEmpty ? "" : " · \(attempt.network)")")
+                                Text("\(attempt.at.formatted(date: .omitted, time: .standard)) · \(String(format: "%.1f", attempt.seconds)) s\(attempt.network.isEmpty ? "" : " · \(attempt.network)")\(attempt.transport.map { " · \($0)" } ?? "")")
                                     .font(.caption)
                                     .foregroundStyle(Theme.secondary)
                                 if let detail = attempt.detail {
