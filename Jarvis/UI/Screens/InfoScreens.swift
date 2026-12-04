@@ -252,6 +252,34 @@ struct FamilyScreen: View {
     @State private var camera: MapCameraPosition?
     /// Who the map is zoomed in on, if anyone.
     @State private var focused: String?
+    /// How tall the visible map is, in meters, so pins that would overlap at
+    /// this zoom are grouped side by side.
+    @State private var mapSpanMeters: Double = 0
+
+    struct PinGroup: Identifiable {
+        let id: String
+        let coordinate: CLLocationCoordinate2D
+        let members: [HubEntity]
+    }
+
+    /// Puts everyone within `meters` of each other into one group.
+    static func groups(_ located: [HubEntity], within meters: Double) -> [PinGroup] {
+        var groups: [(spot: CLLocation, members: [HubEntity])] = []
+        for entity in located {
+            guard let point = coordinate(entity) else { continue }
+            let here = CLLocation(latitude: point.latitude, longitude: point.longitude)
+            if let index = groups.firstIndex(where: { $0.spot.distance(from: here) <= meters }) {
+                groups[index].members.append(entity)
+            } else {
+                groups.append((here, [entity]))
+            }
+        }
+        return groups.map { group in
+            PinGroup(id: group.members.map(\.entityId).joined(separator: "+"),
+                     coordinate: group.spot.coordinate,
+                     members: group.members)
+        }
+    }
 
     private static func coordinate(_ entity: HubEntity) -> CLLocationCoordinate2D? {
         guard let lat = entity["latitude"]?.double, let lon = entity["longitude"]?.double else { return nil }
@@ -280,25 +308,20 @@ struct FamilyScreen: View {
                 get: { camera ?? .region(FamilyList.mapRegion(located)) },
                 set: { camera = $0 }
             )) {
-                ForEach(located) { entity in
-                    let isPet = pets.contains(entity)
-                    Annotation(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity), coordinate: CLLocationCoordinate2D(
-                        latitude: entity["latitude"]?.double ?? 0,
-                        longitude: entity["longitude"]?.double ?? 0
-                    )) {
-                        ZStack {
-                            Circle()
-                                .fill(isPet ? Theme.warm : Theme.accent)
-                                .frame(width: isPet ? 26 : 18, height: isPet ? 26 : 18)
-                                .overlay(Circle().stroke(.white, lineWidth: 3))
-                            if isPet {
-                                Image(systemName: "pawprint.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Theme.ground)
+                ForEach(Self.groups(located, within: max(150, mapSpanMeters * 0.06))) { group in
+                    Annotation(group.members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", "),
+                               coordinate: group.coordinate) {
+                        // Everyone at the same spot sits side by side, so no pin hides another.
+                        HStack(spacing: 3) {
+                            ForEach(group.members) { entity in
+                                FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId)
                             }
                         }
                     }
                 }
+            }
+            .onMapCameraChange { context in
+                mapSpanMeters = context.region.span.latitudeDelta * 111_000
             }
             .frame(height: 360)
             .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
@@ -371,6 +394,31 @@ struct FamilyScreen: View {
         Text("Anyone you follow only in Find My's People tab can't be shown yet.")
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
+    }
+}
+
+/// One person's or pet's pin: a person's initial, or a paw for a pet.
+struct FamilyPin: View {
+    let entity: HubEntity
+    let isPet: Bool
+    let focused: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(isPet ? Theme.warm : Theme.accent)
+                .frame(width: 26, height: 26)
+                .overlay(Circle().stroke(focused ? Theme.text : .white, lineWidth: focused ? 3.5 : 2.5))
+            if isPet {
+                Image(systemName: "pawprint.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.ground)
+            } else {
+                Text(String(FamilyList.personName(entity).prefix(1)))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.ground)
+            }
+        }
     }
 }
 
