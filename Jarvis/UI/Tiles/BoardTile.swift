@@ -109,6 +109,7 @@ enum TileStatus {
         case .security:
             let google = GoogleAlarm.shared
             if google.hasStatus { return google.armState == .alarm || google.armState == .preAlarm ? Theme.alert : nil }
+            if !google.openSensors.isEmpty { return Theme.warm }
             return hub.list("alarm_control_panel").first?.state == "triggered" ? Theme.alert : nil
         default:
             return nil
@@ -424,6 +425,8 @@ struct SecurityTile: View {
             }
         } else if google.link == .needsReconnect {
             QuietTile(text: "Reconnect Google Home in Settings")
+        } else if google.isAvailable, hub.list("alarm_control_panel").isEmpty, !google.sensors.isEmpty {
+            GoogleSensorsTile()
         } else if google.isAvailable, hub.list("alarm_control_panel").isEmpty {
             QuietTile(text: google.tileHint)
         } else if let alarm = hub.list("alarm_control_panel").first {
@@ -439,6 +442,47 @@ struct SecurityTile: View {
             }
         } else {
             QuietTile(text: "Alarm not connected yet")
+        }
+    }
+}
+
+/// The AT&T door, window and motion sensors as Google reports them
+/// (iPhone and iPad), when Google doesn't share the alarm panel itself.
+struct GoogleSensorsTile: View {
+    @Environment(\.tileSize) private var size
+    private var google: GoogleAlarm { GoogleAlarm.shared }
+
+    var body: some View {
+        let open = google.openSensors
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: size.isExpanded ? 12 : 8) {
+                Image(systemName: open.isEmpty ? "door.left.hand.closed" : "door.left.hand.open")
+                    .font(.system(size: (size.isExpanded ? 36 : 26) * size.scale))
+                    .foregroundStyle(open.isEmpty ? Theme.good : Theme.warm)
+                Text(google.sensorSummary ?? "")
+                    .font(.system(size: 18 * size.scale, weight: .semibold))
+                    .foregroundStyle(open.isEmpty ? Theme.good : Theme.warm)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+            }
+            if let motion = google.motionSummary {
+                Label(motion, systemImage: "figure.walk.motion")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.warm)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            } else if size.isExpanded {
+                Label("No motion", systemImage: "figure.stand")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+            }
+            if size.isExpanded {
+                Spacer(minLength: 0)
+                Text("Alarm status not shared by Google")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 }

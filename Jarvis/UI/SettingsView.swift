@@ -165,10 +165,6 @@ struct GoogleHomeSection: View {
             case .connecting:
                 Button("Connecting…") {}.disabled(true)
             case .connected:
-                if !alarm.hasStatus && alarm.needsMonitoringConsent {
-                    Button(alarm.askingConsent ? "Waiting for Google…" : "Allow monitored alarm status") { Task { await alarm.allowMonitoredAlarm() } }
-                        .disabled(alarm.askingConsent)
-                }
                 Button("Choose shared devices") { Task { await alarm.chooseDevices() } }
                 Button("Reconnect") { Task { await alarm.reconnect() } }
             case .needsReconnect:

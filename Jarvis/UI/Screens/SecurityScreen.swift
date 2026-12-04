@@ -9,6 +9,11 @@ struct SecurityScreen: View {
         let google = GoogleAlarm.shared
         if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
             GoogleAlarmPanel()
+        }
+        if google.isAvailable && !google.sensors.isEmpty {
+            GoogleSensorsPanel()
+        } else if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
+            EmptyView()
         } else if alarms.isEmpty, google.isAvailable {
             NotConnectedNote(
                 title: google.tileHint,
@@ -162,5 +167,61 @@ struct Keypad: View {
             }
         }
         .frame(maxWidth: 300)
+    }
+}
+
+/// Doors, windows and motion from Google Home (iPhone and iPad). Read only.
+struct GoogleSensorsPanel: View {
+    private var google: GoogleAlarm { GoogleAlarm.shared }
+
+    var body: some View {
+        Panel(padding: 24) {
+            VStack(alignment: .leading, spacing: 18) {
+                section("Doors", google.sensors.filter { $0.kind == .door })
+                section("Windows", google.sensors.filter { $0.kind == .window })
+                section("Motion", google.sensors.filter { $0.kind == .motion })
+                if !google.hasStatus {
+                    Text("Google doesn't share the alarm's armed status with Jarvis. Arming and disarming happen in the AT&T app.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ sensors: [GoogleAlarm.Sensor]) -> some View {
+        if !sensors.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title).font(.headline).foregroundStyle(Theme.secondary)
+                ForEach(sensors) { sensor in
+                    HStack {
+                        Image(systemName: icon(sensor))
+                            .frame(width: 28)
+                            .foregroundStyle(sensor.active == true ? Theme.warm : Theme.secondary)
+                        Text(sensor.name).foregroundStyle(Theme.text)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(sensor.stateText)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(sensor.active == true ? Theme.warm : (sensor.active == false ? Theme.good : Theme.secondary))
+                            if let since = sensor.since {
+                                Text("since \(since.formatted(date: .omitted, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func icon(_ sensor: GoogleAlarm.Sensor) -> String {
+        switch sensor.kind {
+        case .door: return sensor.active == true ? "door.left.hand.open" : "door.left.hand.closed"
+        case .window: return sensor.active == true ? "window.casement" : "window.casement.closed"
+        case .motion: return sensor.active == true ? "figure.walk.motion" : "figure.stand"
+        }
     }
 }

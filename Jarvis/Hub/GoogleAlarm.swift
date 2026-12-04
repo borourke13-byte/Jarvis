@@ -43,6 +43,51 @@ final class GoogleAlarm {
         let types: [String]
         let traits: [String]
     }
+    /// A door, window or motion sensor Google shares (the AT&T sensors).
+    struct Sensor: Identifiable, Equatable {
+        enum Kind { case door, window, motion }
+        let id: String
+        let name: String
+        let kind: Kind
+        /// Open for doors and windows, motion for motion sensors. nil until read.
+        var active: Bool?
+        /// When Jarvis saw it change (nil: not seen changing yet).
+        var since: Date?
+        /// The raw value as Google reported it, for checking.
+        var raw: String = "?"
+
+        var stateText: String {
+            guard let active else { return "…" }
+            switch kind {
+            case .door, .window: return active ? "Open" : "Closed"
+            case .motion: return active ? "Motion" : "Clear"
+            }
+        }
+    }
+    private(set) var sensors: [Sensor] = []
+
+    var openSensors: [Sensor] { sensors.filter { $0.kind != .motion && $0.active == true } }
+    var motionSensors: [Sensor] { sensors.filter { $0.kind == .motion && $0.active == true } }
+
+    /// "All doors & windows closed", "Front Door open", "2 open".
+    var sensorSummary: String? {
+        let entries = sensors.filter { $0.kind != .motion }
+        guard !entries.isEmpty else { return nil }
+        let open = openSensors
+        if open.isEmpty {
+            return entries.contains { $0.active == nil } ? "Reading doors & windows…" : "All doors & windows closed"
+        }
+        if open.count == 1 { return "\(open[0].name) open" }
+        if open.count == 2 { return "\(open[0].name) and \(open[1].name) open" }
+        return "\(open.count) doors & windows open"
+    }
+
+    var motionSummary: String? {
+        let moving = motionSensors
+        guard !moving.isEmpty else { return nil }
+        return "Motion: " + moving.map(\.name).joined(separator: ", ")
+    }
+
     /// What Google shared, for the Settings list. Diagnostics only.
     private(set) var sharedDevices: [SharedDevice] = []
     private(set) var foundBy: String?
@@ -123,6 +168,7 @@ final class GoogleAlarm {
     /// True while Google's consent sheet is open, so the button can't stack sheets.
     private(set) var askingConsent = false
     private var subscription: AnyCancellable?
+    private var sensorSubscriptions: [AnyCancellable] = []
     private var started = false
 
     private init() {
@@ -185,6 +231,7 @@ final class GoogleAlarm {
             let devices = try await home.devices(enableMultipartDevices: true).list()
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             await describe(devices)
+            watchSensors(devices)
 
             // The alarm is a Security System device, but accept any device
             // that carries the ArmDisarm trait under some other type.
@@ -212,7 +259,7 @@ final class GoogleAlarm {
                 foundBy = nil
                 error = devices.isEmpty
                     ? "Connected, but Google shared no devices with Jarvis. Tap Choose shared devices."
-                    : "Connected, but none of the \(devices.count) devices Google shared is the alarm. Tap Choose shared devices and include it."
+                    : "Alarm status not shared by Google"
             }
             writeReport()
         } catch {
@@ -263,6 +310,65 @@ final class GoogleAlarm {
         await use(home)
     }
 
+    /// Follows every shared contact and occupancy sensor. Read only.
+    private func watchSensors(_ devices: [HomeDevice]) {
+        sensorSubscriptions = []
+        var list: [Sensor] = []
+        for device in devices {
+            let id = device.id
+            if device.types.contains(ContactSensorDeviceType.self) {
+                let kind: Sensor.Kind = device.name.localizedCaseInsensitiveContains("window") ? .window : .door
+                list.append(Sensor(id: id, name: device.name, kind: kind))
+                sensorSubscriptions.append(
+                    device.types.subscribe(ContactSensorDeviceType.self)
+                        .map { $0.matterTraits.booleanStateTrait?.attributes.stateValue }
+                        .receive(on: DispatchQueue.main)
+                        .sink(receiveCompletion: { _ in }, receiveValue: { [weak self] contact in
+                            // Matter BooleanState on a contact sensor: true = contact (closed).
+                            MainActor.assumeIsolated {
+                                self?.update(id, active: contact.map { !$0 }, raw: "stateValue=\(contact.map { "\($0)" } ?? "nil")")
+                            }
+                        })
+                )
+            } else if device.types.contains(OccupancySensorDeviceType.self) {
+                list.append(Sensor(id: id, name: device.name, kind: .motion))
+                sensorSubscriptions.append(
+                    device.types.subscribe(OccupancySensorDeviceType.self)
+                        .map { $0.matterTraits.occupancySensingTrait?.attributes.occupancy }
+                        .receive(on: DispatchQueue.main)
+                        .sink(receiveCompletion: { _ in }, receiveValue: { [weak self] occupancy in
+                            MainActor.assumeIsolated {
+                                self?.update(id, active: occupancy.map { $0.contains(.occupied) }, raw: "occupancy=\(occupancy.map { "\($0.rawValue)" } ?? "nil")")
+                            }
+                        })
+                )
+            }
+        }
+        sensors = list
+    }
+
+    private func update(_ id: String, active: Bool?, raw: String) {
+        guard let index = sensors.firstIndex(where: { $0.id == id }) else { return }
+        let before = sensors[index].active
+        sensors[index].raw = raw
+        if before != active {
+            sensors[index].active = active
+            if before != nil { sensors[index].since = Date() }
+        }
+        scheduleReport()
+    }
+
+    private var reportPending = false
+    private func scheduleReport() {
+        guard !reportPending else { return }
+        reportPending = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            reportPending = false
+            writeReport()
+        }
+    }
+
     /// Opens Google's sheet for changing which homes and devices Jarvis can see.
     func chooseDevices() async {
         guard let home else { await connect(); return }
@@ -299,6 +405,11 @@ final class GoogleAlarm {
             lines.append("  traits: " + (device.traits.isEmpty ? "(none recognised)" : device.traits.joined(separator: ", ")))
         }
         if sharedDevices.isEmpty { lines.append("(no devices)") }
+        lines.append("")
+        lines.append("Sensor readings:")
+        for sensor in sensors {
+            lines.append("• \(sensor.name) [\(sensor.kind)]: \(sensor.stateText) (\(sensor.raw))" + (sensor.since.map { " since \($0.formatted(date: .omitted, time: .standard))" } ?? ""))
+        }
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("google-devices.txt"), atomically: true, encoding: .utf8)
