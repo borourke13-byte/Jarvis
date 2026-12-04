@@ -438,6 +438,13 @@ final class HubStore {
             } catch {
                 parts.append(String(format: "HTTPS check: %@ after %.1f s", Self.code(error), Date().timeIntervalSince(start)))
             }
+            let start2 = Date()
+            do {
+                let reply = try await NetworkHTTP.send(request, timeout: 10)
+                parts.append(String(format: "Network HTTPS check: %d in %.1f s", reply.status, Date().timeIntervalSince(start2)))
+            } catch {
+                parts.append(String(format: "Network HTTPS check: %@ after %.1f s", Self.code(error), Date().timeIntervalSince(start2)))
+            }
         }
         guard let index = attempts.firstIndex(where: { $0.id == attempt }) else { return }
         attempts[index].detail = parts.joined(separator: "\n")
@@ -914,11 +921,7 @@ final class HubStore {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = timeout
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw HubError.hub("The hub answered with code \(http.statusCode).")
-        }
-        return data
+        return try await perform(request, timeout: timeout)
     }
 
     func restPost(_ path: String, body: [String: Any], timeout: TimeInterval = 15) async throws -> Data {
@@ -929,11 +932,32 @@ final class HubStore {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = timeout
-        let (data, response) = try await session.data(for: request)
-        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-            throw HubError.hub("The hub answered with code \(http.statusCode).")
+        return try await perform(request, timeout: timeout)
+    }
+
+    /// Sends a plain web request to the hub. While the live connection is on
+    /// the away address through the Network WebSocket (URLSession's stalled
+    /// there), the request goes through Network.framework too. Otherwise
+    /// URLSession, falling back to Network.framework if an away request
+    /// times out.
+    private func perform(_ request: URLRequest, timeout: TimeInterval) async throws -> Data {
+        let away = settings.useAway && settings.hasAwayAddress
+        if away && (attemptTransport == "Network" || awayTransport == "Network") {
+            let reply = try await NetworkHTTP.send(request, timeout: timeout)
+            guard reply.status == 200 else { throw HubError.hub("The hub answered with code \(reply.status).") }
+            return reply.body
         }
-        return data
+        do {
+            let (data, response) = try await session.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                throw HubError.hub("The hub answered with code \(http.statusCode).")
+            }
+            return data
+        } catch let error as URLError where away && [.timedOut, .networkConnectionLost, .cannotConnectToHost].contains(error.code) {
+            let reply = try await NetworkHTTP.send(request, timeout: timeout)
+            guard reply.status == 200 else { throw HubError.hub("The hub answered with code \(reply.status).") }
+            return reply.body
+        }
     }
 
     /// The hub's Apple iCloud sign-in has expired every few hours to a day
