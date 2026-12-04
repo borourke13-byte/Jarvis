@@ -119,6 +119,9 @@ final class GoogleAlarm {
     private var home: Home?
     private var structuresForConsent: [Structure] = []
     private var grantReport: [String] = []
+    private var consentLog: [String] = []
+    /// True while Google's consent sheet is open, so the button can't stack sheets.
+    private(set) var askingConsent = false
     private var subscription: AnyCancellable?
     private var started = false
 
@@ -247,9 +250,15 @@ final class GoogleAlarm {
     /// Google's consent sheet for professionally monitored alarms. Brian
     /// answers it; Jarvis then looks for the alarm again.
     func allowMonitoredAlarm() async {
-        guard let home else { return }
+        guard let home, !askingConsent else { return }
+        askingConsent = true
+        defer { askingConsent = false }
+        consentLog.append("Asked for monitoring consent at \(Date().formatted(date: .omitted, time: .standard))")
+        writeReport()
         for structure in structuresForConsent {
-            _ = await structure.permissions.requestConsent(for: [.professionalMonitoring])
+            let response = await structure.permissions.requestConsent(for: [.professionalMonitoring])
+            consentLog.append("  answered at \(Date().formatted(date: .omitted, time: .standard)): \(response.map { "\($0)" } ?? "nil")")
+            writeReport()
         }
         await use(home)
     }
@@ -280,6 +289,7 @@ final class GoogleAlarm {
     private func writeReport() {
         var lines = ["Jarvis · devices Google Home shares with Jarvis", "Checked \(Date().formatted())", ""]
         lines += grantReport
+        lines += consentLog
         lines.append("Alarm: " + (foundBy ?? "not found"))
         if let armState { lines.append("State: \(stateText) (\(armState))") }
         lines.append("")
@@ -340,6 +350,7 @@ final class GoogleAlarm {
     func start() async {}
     func chooseDevices() async {}
     func allowMonitoredAlarm() async {}
+    var askingConsent: Bool { false }
     func connect() async {}
     func reconnect() async {}
 
