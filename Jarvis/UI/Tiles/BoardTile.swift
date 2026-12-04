@@ -448,101 +448,145 @@ struct SecurityTile: View {
     }
 }
 
-/// One line each for the alarm, doors, windows and motion, so the closed
-/// tile shows the whole picture. Status only, no buttons.
+/// The board's Security tile ("Shield"): a glowing shield in the alarm's
+/// colour with one dot per door, window and motion sensor around it (green
+/// closed or clear, orange open or motion), and beside it the alarm state and
+/// what's open. Status only, no buttons.
 struct SecuritySummaryTile: View {
     @Environment(HubStore.self) private var hub
     @Environment(\.tileSize) private var size
     private var google: GoogleAlarm { GoogleAlarm.shared }
 
-    private struct Row: Identifiable {
-        let id: String
-        let symbol: String
-        let label: String
-        let value: String
-        let color: Color
+    static let closedGreen = Color(hex: 0x6FD3A0)
+    static let openOrange = Color(hex: 0xF7A25B)
+    static let disarmedBlue = Color(hex: 0x5BB8F5)
+
+    /// The alarm word and its colour: from the hub's "Alarm armed" switch,
+    /// else Google Home, else nothing.
+    private var status: (text: String, color: Color)? {
+        if let mirror = hub.alarmMirror, !mirror.isOffline {
+            return mirror.state == "on" ? ("Armed", Self.closedGreen) : ("Disarmed", Self.disarmedBlue)
+        }
+        if google.hasStatus {
+            switch google.armState {
+            case .disarmed: return ("Disarmed", Self.disarmedBlue)
+            case .armed: return (google.stateText, Self.closedGreen)
+            default: return (google.stateText, google.stateColor)
+            }
+        }
+        return nil
     }
 
-    private var rows: [Row] {
-        var rows: [Row] = []
-        if let mirror = hub.alarmMirror, !mirror.isOffline {
-            let armed = mirror.state == "on"
-            rows.append(Row(id: "alarm", symbol: armed ? "lock.shield.fill" : "shield", label: "Alarm",
-                            value: armed ? "Armed" : "Disarmed", color: armed ? Theme.good : Theme.text))
-        } else if google.hasStatus {
-            rows.append(Row(id: "alarm", symbol: google.symbol, label: "Alarm", value: google.stateText, color: google.stateColor))
+    /// "Patio Door open · Motion in Basement", or nil when all is quiet.
+    private var openSummary: String? {
+        var parts: [String] = []
+        for (kind, plural) in [(GoogleAlarm.Sensor.Kind.door, "doors"), (.window, "windows")] {
+            let open = google.sensors.filter { $0.kind == kind && $0.active == true }
+            if open.count == 1 { parts.append("\(open[0].name) open") }
+            if open.count > 1 { parts.append("\(open.count) \(plural) open") }
         }
-        if google.isAvailable {
-            for (kind, label, closedSymbol, openSymbol) in [
-                (GoogleAlarm.Sensor.Kind.door, "Doors", "door.left.hand.closed", "door.left.hand.open"),
-                (GoogleAlarm.Sensor.Kind.window, "Windows", "window.casement.closed", "window.casement"),
-            ] {
-                let all = google.sensors.filter { $0.kind == kind }
-                guard !all.isEmpty else { continue }
-                let open = all.filter { $0.active == true }
-                let value: String
-                switch open.count {
-                case 0: value = all.contains { $0.active == nil } ? "…" : "All closed"
-                case 1: value = "\(open[0].name) open"
-                default: value = "\(open.count) open"
-                }
-                rows.append(Row(id: label, symbol: open.isEmpty ? closedSymbol : openSymbol, label: label,
-                                value: value, color: open.isEmpty ? Theme.good : Theme.warm))
+        let moving = google.motionSensors
+        if moving.count == 1 {
+            var place = moving[0].name
+            for suffix in [" Motion Sensor", " Motion", " Sensor"] where place.hasSuffix(suffix) && place.count > suffix.count {
+                place = String(place.dropLast(suffix.count))
             }
-            let motionSensors = google.sensors.filter { $0.kind == .motion }
-            if !motionSensors.isEmpty {
-                let moving = google.motionSensors
-                // "Basement Motion" → "Basement", so the row reads "Motion: Basement" and fits a small tile.
-                let place = { (name: String) -> String in
-                    var short = name
-                    for suffix in [" Motion Sensor", " Motion", " Sensor"] where short.hasSuffix(suffix) && short.count > suffix.count {
-                        short = String(short.dropLast(suffix.count))
-                    }
-                    return short
-                }
-                let value: String
-                switch moving.count {
-                case 0: value = "No motion"
-                case 1: value = "Motion: " + place(moving[0].name)
-                default: value = "Motion in \(moving.count) places"
-                }
-                rows.append(Row(id: "motion", symbol: moving.isEmpty ? "figure.stand" : "figure.walk.motion", label: "Motion",
-                                value: value,
-                                color: moving.isEmpty ? Theme.secondary : Theme.warm))
-            }
+            parts.append("Motion in \(place)")
+        } else if moving.count > 1 {
+            parts.append("Motion in \(moving.count) places")
         }
-        return rows
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     var body: some View {
-        let big = size.isExpanded
-        VStack(alignment: .leading, spacing: big ? 8 : 3) {
-            ForEach(rows) { row in
-                HStack(spacing: 6) {
-                    Image(systemName: row.symbol)
-                        .frame(width: big ? 24 : 18)
-                        .foregroundStyle(row.color)
-                    if big {
-                        Text(row.label).foregroundStyle(Theme.secondary)
-                        Spacer(minLength: 4)
-                    }
-                    Text(row.value)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(row.color)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+        let color = status?.color ?? Theme.secondary
+        let sensors = google.isAvailable ? google.sensors : []
+        GeometryReader { geo in
+            let wide = geo.size.width >= 250
+            if wide {
+                HStack(spacing: 14 * size.scale) {
+                    ShieldBadge(color: color, sensors: sensors, side: min(110 * size.scale, geo.size.height))
+                    words(color: color, centered: false)
+                    Spacer(minLength: 0)
                 }
-                .font(.system(size: (big ? 17 : 14) * size.scale))
+                .frame(maxHeight: .infinity)
+            } else {
+                VStack(spacing: 2 * size.scale) {
+                    ShieldBadge(color: color, sensors: sensors,
+                                side: min(110 * size.scale, geo.size.width * 0.7, geo.size.height * 0.5))
+                    words(color: color, centered: true)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if !google.isAvailable {
-                // Mac: the Google Home sensors are read on iPhone and iPad only.
-                Text("Sensors on iPhone")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
         }
+    }
+
+    private func words(color: Color, centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 3) {
+            Text(status?.text ?? "Alarm")
+                .font(.system(size: (centered ? 22 : 26) * size.scale, weight: .bold))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Group {
+                if !google.isAvailable {
+                    // Mac: the Google Home sensors are read on iPhone and iPad only.
+                    Text("Sensors on iPhone").foregroundStyle(Theme.secondary)
+                } else if let open = openSummary {
+                    Text(open).foregroundStyle(Self.openOrange)
+                } else if google.sensors.isEmpty {
+                    Text("No sensors shared yet").foregroundStyle(Theme.secondary)
+                } else {
+                    Text("All doors and windows closed").foregroundStyle(Theme.secondary)
+                }
+            }
+            .font(.system(size: 12 * size.scale, weight: .medium))
+            .multilineTextAlignment(centered ? .center : .leading)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The shield with its glow, a ring pulsing outward, and the sensor dots.
+private struct ShieldBadge: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let color: Color
+    let sensors: [GoogleAlarm.Sensor]
+    let side: CGFloat
+    @State private var pulse = false
+
+    var body: some View {
+        let k = side / 110
+        ZStack {
+            RadialGradient(colors: [color.opacity(0.32), color.opacity(0)], center: .center,
+                           startRadius: 0, endRadius: side * 0.5)
+            if !reduceMotion {
+                Circle()
+                    .stroke(color, lineWidth: 1.5)
+                    .frame(width: side * 0.5, height: side * 0.5)
+                    .scaleEffect(pulse ? 1.8 : 0.6)
+                    .opacity(pulse ? 0 : 0.7)
+                    .animation(.easeOut(duration: 2.4).repeatForever(autoreverses: false), value: pulse)
+            }
+            Image(systemName: "checkmark.shield")
+                .font(.system(size: 42 * k, weight: .light))
+                .foregroundStyle(color)
+                .shadow(color: color.opacity(0.8), radius: 8 * k)
+            ForEach(Array(sensors.enumerated()), id: \.element.id) { index, sensor in
+                let angle = -Double.pi / 2 + Double(index) * 2 * Double.pi / Double(max(sensors.count, 1))
+                let dot: Color = sensor.active == true ? SecuritySummaryTile.openOrange
+                    : (sensor.active == false ? SecuritySummaryTile.closedGreen : Theme.secondary)
+                Circle()
+                    .fill(dot)
+                    .frame(width: 6 * k, height: 6 * k)
+                    .shadow(color: dot.opacity(0.9), radius: 3 * k)
+                    .offset(x: cos(angle) * 42 * k, y: sin(angle) * 42 * k)
+            }
+        }
+        .frame(width: side, height: side)
+        .onAppear { pulse = true }
+        .accessibilityHidden(true)
     }
 }
 
