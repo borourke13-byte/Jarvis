@@ -35,13 +35,6 @@ struct SecurityScreen: View {
                 AlarmPanel(entity: alarm)
             }
         }
-        if !hub.list("camera").isEmpty {
-            Text("Cameras")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.heading)
-                .padding(.top, 8)
-            CamerasScreen()
-        }
     }
 }
 
