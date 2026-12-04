@@ -83,6 +83,11 @@ struct SettingsView: View {
                                 Text("\(attempt.at.formatted(date: .omitted, time: .standard)) · \(String(format: "%.1f", attempt.seconds)) s\(attempt.network.isEmpty ? "" : " · \(attempt.network)")")
                                     .font(.caption)
                                     .foregroundStyle(Theme.secondary)
+                                if let detail = attempt.detail {
+                                    Text(detail)
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.secondary)
+                                }
                             }
                         }
                     }

@@ -28,6 +28,9 @@ struct ConnectionAttempt: Codable, Identifiable, Equatable {
     let seconds: Double
     let network: String
     let result: String
+    /// For a failed away attempt: how far it got, and whether a plain HTTPS
+    /// request to the same address worked.
+    var detail: String?
 }
 
 /// Holds the live connection to Home Assistant and the current state of
@@ -101,6 +104,7 @@ final class HubStore {
     private(set) var network = NetworkState()
 
     @ObservationIgnored private let session: URLSession
+    @ObservationIgnored private let metrics = SocketMetrics()
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var attemptStarted = Date()
     @ObservationIgnored private var attemptAway = false
@@ -118,7 +122,7 @@ final class HubStore {
         config.allowsExpensiveNetworkAccess = true
         config.allowsConstrainedNetworkAccess = true
         config.waitsForConnectivity = false
-        session = URLSession(configuration: config)
+        session = URLSession(configuration: config, delegate: metrics, delegateQueue: nil)
         if let data = UserDefaults.standard.data(forKey: Self.attemptsKey),
            let saved = try? JSONDecoder().decode([ConnectionAttempt].self, from: data) {
             attempts = saved
@@ -309,6 +313,10 @@ final class HubStore {
             let reason = connectionProblem(error, away: attemptAway, timedOut: timedOut, wasConnected: wasConnected)
             status = .failed(reason)
             record(away: attemptAway, result: wasConnected ? "Dropped: \(Self.code(error))" : (timedOut ? "No answer in \(attemptAway ? Self.awayTimeout : Self.homeTimeout) s" : Self.code(error)))
+            if attemptAway && !wasConnected, let attempt = attempts.first?.id {
+                let taskId = task.taskIdentifier
+                Task { await self.investigate(attempt: attempt, taskId: taskId) }
+            }
             // Off Wi-Fi only the away address can work: keep trying it.
             if network.known, !network.local, settings.hasAwayAddress {
                 settings.useAway = true
@@ -376,6 +384,32 @@ final class HubStore {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain { return "Error \(nsError.code)" }
         return "\(nsError.domain) \(nsError.code)"
+    }
+
+    /// After a failed away attempt: notes how far the connection got and
+    /// tries a plain HTTPS request to the same address, so Connection
+    /// details shows whether the network path or the live connection is at fault.
+    private func investigate(attempt: UUID, taskId: Int) async {
+        try? await Task.sleep(nanoseconds: 1_000_000_000) // the timing report comes just after the cancel
+        var parts: [String] = []
+        if let summary = metrics.summary(for: taskId) { parts.append(summary) }
+        if let base = HubSettings.url(from: settings.awayAddress, defaultScheme: "https") {
+            var request = URLRequest(url: base.appendingPathComponent("manifest.json"))
+            request.timeoutInterval = 10
+            let start = Date()
+            do {
+                let (_, response) = try await session.data(for: request)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                parts.append(String(format: "HTTPS check: %d in %.1f s", code, Date().timeIntervalSince(start)))
+            } catch {
+                parts.append(String(format: "HTTPS check: %@ after %.1f s", Self.code(error), Date().timeIntervalSince(start)))
+            }
+        }
+        guard let index = attempts.firstIndex(where: { $0.id == attempt }) else { return }
+        attempts[index].detail = parts.joined(separator: "\n")
+        if let data = try? JSONEncoder().encode(attempts) {
+            UserDefaults.standard.set(data, forKey: Self.attemptsKey)
+        }
     }
 
     private func record(away: Bool, result: String) {
