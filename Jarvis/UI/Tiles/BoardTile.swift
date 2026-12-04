@@ -492,8 +492,22 @@ struct SecuritySummaryTile: View {
             let motionSensors = google.sensors.filter { $0.kind == .motion }
             if !motionSensors.isEmpty {
                 let moving = google.motionSensors
+                // "Basement Motion" → "Basement", so the row reads "Motion: Basement" and fits a small tile.
+                let place = { (name: String) -> String in
+                    var short = name
+                    for suffix in [" Motion Sensor", " Motion", " Sensor"] where short.hasSuffix(suffix) && short.count > suffix.count {
+                        short = String(short.dropLast(suffix.count))
+                    }
+                    return short
+                }
+                let value: String
+                switch moving.count {
+                case 0: value = "No motion"
+                case 1: value = "Motion: " + place(moving[0].name)
+                default: value = "Motion in \(moving.count) places"
+                }
                 rows.append(Row(id: "motion", symbol: moving.isEmpty ? "figure.stand" : "figure.walk.motion", label: "Motion",
-                                value: moving.isEmpty ? "No motion" : "Motion: " + moving.map(\.name).joined(separator: ", "),
+                                value: value,
                                 color: moving.isEmpty ? Theme.secondary : Theme.warm))
             }
         }
