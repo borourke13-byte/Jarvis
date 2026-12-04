@@ -46,6 +46,8 @@ final class GoogleAlarm {
     /// What Google shared, for the Settings list. Diagnostics only.
     private(set) var sharedDevices: [SharedDevice] = []
     private(set) var foundBy: String?
+    /// True when a home hasn't given Google's "professional monitoring" consent.
+    private(set) var needsMonitoringConsent = false
 
     var isAvailable: Bool { link != .unavailable }
     /// True once an alarm has reported its state.
@@ -115,6 +117,8 @@ final class GoogleAlarm {
     private static let clientID = "963298971150-0h4fq35bbsanbco1kpu6caop26a90dsv.apps.googleusercontent.com"
 
     private var home: Home?
+    private var structuresForConsent: [Structure] = []
+    private var grantReport: [String] = []
     private var subscription: AnyCancellable?
     private var started = false
 
@@ -173,7 +177,8 @@ final class GoogleAlarm {
         subscription = nil
         do {
             // A cheap read that fails with permissionDenied if the grant is gone.
-            _ = try await home.structures().list()
+            let structures = try await home.structures().list()
+            await checkGrants(structures)
             let devices = try await home.devices(enableMultipartDevices: true).list()
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             await describe(devices)
@@ -218,6 +223,37 @@ final class GoogleAlarm {
         }
     }
 
+    /// Whether Google lets Jarvis see security systems, and whether the
+    /// "professional monitoring" consent (which a monitored alarm may sit
+    /// behind) has been given, per home. No names or IDs are kept.
+    private func checkGrants(_ structures: Set<Structure>) async {
+        var lines: [String] = ["Homes shared: \(structures.count)"]
+        var needsConsent = false
+        for (index, structure) in structures.enumerated() {
+            let grants = await structure.permissions.deviceTypeGrants()
+            let security = grants.contains(any: [GoogleSecuritySystemDeviceType.self] as [any DeviceType.Type])
+            let consent = await structure.permissions.featureConsentState(features: StructureScopedPermissionsController.Feature.allCases)
+            let consentText = StructureScopedPermissionsController.Feature.allCases
+                .map { "\($0)=\(consent[$0].map { "\($0)" } ?? "?")" }
+                .joined(separator: ", ")
+            lines.append("Home \(index + 1): security-system grant=\(security), grants empty=\(grants.isEmpty), consent: \(consentText)")
+            if consent[.professionalMonitoring] != .consented { needsConsent = true }
+        }
+        grantReport = lines
+        needsMonitoringConsent = needsConsent
+        structuresForConsent = Array(structures)
+    }
+
+    /// Google's consent sheet for professionally monitored alarms. Brian
+    /// answers it; Jarvis then looks for the alarm again.
+    func allowMonitoredAlarm() async {
+        guard let home else { return }
+        for structure in structuresForConsent {
+            _ = await structure.permissions.requestConsent(for: [.professionalMonitoring])
+        }
+        await use(home)
+    }
+
     /// Opens Google's sheet for changing which homes and devices Jarvis can see.
     func chooseDevices() async {
         guard let home else { await connect(); return }
@@ -243,6 +279,7 @@ final class GoogleAlarm {
 
     private func writeReport() {
         var lines = ["Jarvis · devices Google Home shares with Jarvis", "Checked \(Date().formatted())", ""]
+        lines += grantReport
         lines.append("Alarm: " + (foundBy ?? "not found"))
         if let armState { lines.append("State: \(stateText) (\(armState))") }
         lines.append("")
@@ -302,6 +339,7 @@ final class GoogleAlarm {
     private init() {}
     func start() async {}
     func chooseDevices() async {}
+    func allowMonitoredAlarm() async {}
     func connect() async {}
     func reconnect() async {}
 
