@@ -31,6 +31,16 @@ final class BoardArrangement {
             saved = decoded.filter { $0.area != nil }
         }
         tiles = Self.completed(saved)
+        // One-time: cameras now live on the Security screen, so the separate
+        // Cameras tile starts hidden. Edit mode can bring it back.
+        let mergedKey = "jarvis.board.camerasMerged.v1"
+        if !UserDefaults.standard.bool(forKey: mergedKey) {
+            if let index = tiles.firstIndex(where: { $0.areaName == Area.cameras.rawValue }) {
+                tiles[index].hidden = true
+                save()
+            }
+            UserDefaults.standard.set(true, forKey: mergedKey)
+        }
     }
 
     var visible: [TileConfig] { tiles.filter { !$0.hidden } }

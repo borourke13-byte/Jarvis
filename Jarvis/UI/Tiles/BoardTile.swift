@@ -412,8 +412,8 @@ struct SecurityTile: View {
 
     var body: some View {
         let google = GoogleAlarm.shared
-        if let mirror = hub.alarmMirror, !mirror.isOffline {
-            MirrorAlarmTile(entity: mirror)
+        if (hub.alarmMirror.map { !$0.isOffline } ?? false) || (google.isAvailable && !google.sensors.isEmpty) {
+            SecuritySummaryTile()
         } else if google.hasStatus {
             HStack(spacing: size.isExpanded ? 14 : 8) {
                 Image(systemName: google.symbol)
@@ -444,6 +444,90 @@ struct SecurityTile: View {
             }
         } else {
             QuietTile(text: "Alarm not connected yet")
+        }
+    }
+}
+
+/// One line each for the alarm, doors, windows and motion, so the closed
+/// tile shows the whole picture. Status only, no buttons.
+struct SecuritySummaryTile: View {
+    @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
+    private var google: GoogleAlarm { GoogleAlarm.shared }
+
+    private struct Row: Identifiable {
+        let id: String
+        let symbol: String
+        let label: String
+        let value: String
+        let color: Color
+    }
+
+    private var rows: [Row] {
+        var rows: [Row] = []
+        if let mirror = hub.alarmMirror, !mirror.isOffline {
+            let armed = mirror.state == "on"
+            rows.append(Row(id: "alarm", symbol: armed ? "lock.shield.fill" : "shield", label: "Alarm",
+                            value: armed ? "Armed" : "Disarmed", color: armed ? Theme.good : Theme.text))
+        } else if google.hasStatus {
+            rows.append(Row(id: "alarm", symbol: google.symbol, label: "Alarm", value: google.stateText, color: google.stateColor))
+        }
+        if google.isAvailable {
+            for (kind, label, closedSymbol, openSymbol) in [
+                (GoogleAlarm.Sensor.Kind.door, "Doors", "door.left.hand.closed", "door.left.hand.open"),
+                (GoogleAlarm.Sensor.Kind.window, "Windows", "window.casement.closed", "window.casement"),
+            ] {
+                let all = google.sensors.filter { $0.kind == kind }
+                guard !all.isEmpty else { continue }
+                let open = all.filter { $0.active == true }
+                let value: String
+                switch open.count {
+                case 0: value = all.contains { $0.active == nil } ? "…" : "All closed"
+                case 1: value = "\(open[0].name) open"
+                default: value = "\(open.count) open"
+                }
+                rows.append(Row(id: label, symbol: open.isEmpty ? closedSymbol : openSymbol, label: label,
+                                value: value, color: open.isEmpty ? Theme.good : Theme.warm))
+            }
+            let motionSensors = google.sensors.filter { $0.kind == .motion }
+            if !motionSensors.isEmpty {
+                let moving = google.motionSensors
+                rows.append(Row(id: "motion", symbol: moving.isEmpty ? "figure.stand" : "figure.walk.motion", label: "Motion",
+                                value: moving.isEmpty ? "No motion" : "Motion: " + moving.map(\.name).joined(separator: ", "),
+                                color: moving.isEmpty ? Theme.secondary : Theme.warm))
+            }
+        }
+        return rows
+    }
+
+    var body: some View {
+        let big = size.isExpanded
+        VStack(alignment: .leading, spacing: big ? 8 : 3) {
+            ForEach(rows) { row in
+                HStack(spacing: 6) {
+                    Image(systemName: row.symbol)
+                        .frame(width: big ? 24 : 18)
+                        .foregroundStyle(row.color)
+                    if big {
+                        Text(row.label).foregroundStyle(Theme.secondary)
+                        Spacer(minLength: 4)
+                    }
+                    Text(row.value)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(row.color)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .font(.system(size: (big ? 17 : 14) * size.scale))
+            }
+            if !google.isAvailable {
+                // Mac: the Google Home sensors are read on iPhone and iPad only.
+                Text("Sensors on iPhone")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
         }
     }
 }

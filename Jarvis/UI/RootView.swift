@@ -57,7 +57,8 @@ struct RootView: View {
             List(selection: $selection) {
                 Label("Board", systemImage: "square.grid.2x2").tag(SidebarItem.board)
                 Section("Home") {
-                    ForEach(Area.allCases) { area in
+                    // Cameras are shown on the Security screen.
+                    ForEach(Area.allCases.filter { $0 != .cameras }) { area in
                         Label(area.title, systemImage: area.symbol).tag(SidebarItem.area(area))
                     }
                 }
