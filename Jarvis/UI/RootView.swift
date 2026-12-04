@@ -85,6 +85,7 @@ struct RootView: View {
                 JarvisBar()
             }
             .background(Theme.ground.ignoresSafeArea())
+            .scrollDismissesKeyboard(.immediately)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Area.self) { area in
                 VStack(spacing: 0) {
@@ -92,6 +93,7 @@ struct RootView: View {
                     JarvisBar()
                 }
                 .background(Theme.ground.ignoresSafeArea())
+                .scrollDismissesKeyboard(.immediately)
                 .navigationTitle(area.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(Theme.ground, for: .navigationBar)
@@ -100,6 +102,7 @@ struct RootView: View {
         .sheet(isPresented: $showingSettings) {
             NavigationStack {
                 SettingsView()
+                    .scrollDismissesKeyboard(.immediately)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Done") { showingSettings = false }

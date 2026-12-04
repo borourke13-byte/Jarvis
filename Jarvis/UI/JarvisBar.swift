@@ -37,13 +37,24 @@ struct JarvisBar: View {
                 }
             }
             HStack(spacing: 12) {
-                Image(systemName: "mic.slash")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.raised, in: Circle())
-                    .foregroundStyle(Theme.secondary)
-                    .accessibilityLabel("Voice arrives in a later version")
-                    .help("Voice arrives in a later version")
+                #if os(iOS)
+                if focused {
+                    // Puts the on-screen keyboard away.
+                    Button { focused = false } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.raised, in: Circle())
+                            .foregroundStyle(Theme.text)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hide keyboard")
+                } else {
+                    micPlaceholder
+                }
+                #else
+                micPlaceholder
+                #endif
                 TextField("Ask Jarvis, for example “turn off the basement TV”", text: $text)
                     .textFieldStyle(.plain)
                     .focused($focused)
@@ -71,6 +82,16 @@ struct JarvisBar: View {
         .background(Theme.tile)
     }
 
+    private var micPlaceholder: some View {
+        Image(systemName: "mic.slash")
+            .font(.title3)
+            .frame(width: 44, height: 44)
+            .background(Theme.raised, in: Circle())
+            .foregroundStyle(Theme.secondary)
+            .accessibilityLabel("Voice arrives in a later version")
+            .help("Voice arrives in a later version")
+    }
+
     private func answer(_ option: String) {
         sending = true
         Task {
@@ -83,6 +104,7 @@ struct JarvisBar: View {
         let request = text
         guard !request.isEmpty else { return }
         text = ""
+        focused = false
         sending = true
         Task {
             await hub.ask(request)
