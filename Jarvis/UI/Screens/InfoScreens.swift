@@ -305,6 +305,7 @@ struct FamilyScreen: View {
         let pets = FamilyList.pets(hub)
         let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
         if !located.isEmpty {
+            GeometryReader { geo in
             MapReader { proxy in
             let groups = Self.groups(located)
             Map(position: Binding(
@@ -312,7 +313,7 @@ struct FamilyScreen: View {
                 set: { camera = $0 }
             )) {
                 ForEach(groups) { group in
-                    let placement = cameraTick >= 0 ? FamilyMarker.placement(group, among: groups, proxy: proxy, compact: false) : .init()
+                    let placement = cameraTick >= 0 ? FamilyMarker.placement(group, among: groups, proxy: proxy, mapSize: geo.size, compact: false) : .init()
                     Annotation("", coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, placement)) {
                         FamilyMarker(
                             group: group,
@@ -330,6 +331,7 @@ struct FamilyScreen: View {
             }
             .onMapCameraChange(frequency: .onEnd) { _ in cameraTick += 1 }
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            }
             }
             .frame(height: 360)
             .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
@@ -504,8 +506,24 @@ struct FamilyMarker: View {
     var body: some View {
         if group.members.count == 1 {
             let entity = group.members[0]
-            FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: compact ? 20 : 32)
-                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+            if compact {
+                // Board tile: the name is drawn under the face so the map
+                // can't hide it behind a neighbour's label.
+                VStack(spacing: 1) {
+                    FamilyPin(entity: entity, isPet: pets.contains(entity), focused: false, size: 20)
+                        .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                    Text(pets.contains(entity) ? FamilyList.petName(entity) : FamilyList.personName(entity))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .shadow(color: .black.opacity(0.8), radius: 2)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .offset(y: 6.5) // keeps the face, not the whole stack, centred on the spot
+            } else {
+                FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: 32)
+                    .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+            }
         } else {
             PlaceBubble(members: group.members, pets: pets, place: place, focused: focused, below: placement.below, shift: placement.shift, compact: compact)
         }
@@ -539,7 +557,7 @@ struct FamilyMarker: View {
 
     /// Tries the bubble above, below, and shifted to either side, and picks
     /// the spot where it covers the least of everyone else on screen.
-    static func placement(_ group: FamilyScreen.PinGroup, among groups: [FamilyScreen.PinGroup], proxy: MapProxy, compact: Bool) -> Placement {
+    static func placement(_ group: FamilyScreen.PinGroup, among groups: [FamilyScreen.PinGroup], proxy: MapProxy, mapSize: CGSize, compact: Bool) -> Placement {
         guard group.members.count > 1, let here = proxy.convert(group.coordinate, to: .local) else { return Placement() }
         let size = bubbleSize(group, compact: compact)
         let face: CGFloat = compact ? 24 : 38
@@ -557,10 +575,16 @@ struct FamilyMarker: View {
             let rect = CGRect(x: here.x - size.width / 2 + option.shift,
                               y: option.below ? here.y : here.y - size.height,
                               width: size.width, height: size.height)
-            return others.reduce(0) { total, other in
+            let covering = others.reduce(CGFloat(0)) { total, other in
                 let overlap = rect.intersection(other)
                 return total + (overlap.isNull ? 0 : overlap.width * overlap.height)
             }
+            // Any part off the map (or over the Maps logo and Legal link at
+            // the bottom) counts double, so short maps keep bubbles inside.
+            let inside = CGRect(x: 0, y: 0, width: mapSize.width, height: max(0, mapSize.height - 24))
+            let shown = rect.intersection(inside)
+            let offMap = rect.width * rect.height - (shown.isNull ? 0 : shown.width * shown.height)
+            return covering + offMap * 2
         }
         let side = max(0, size.width / 2 - (compact ? 14 : 22))
         let options = [Placement(), Placement(below: true),

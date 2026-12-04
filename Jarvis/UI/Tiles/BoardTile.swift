@@ -1150,22 +1150,22 @@ struct FamilyMiniMap: View {
     @State private var cameraTick = 0
 
     var body: some View {
+        GeometryReader { geo in
         MapReader { proxy in
         let groups = FamilyScreen.groups(located)
         Map(initialPosition: .region(FamilyList.mapRegion(located)), interactionModes: []) {
             // Same as the Family screen: a bubble for two or more at one
             // place (all their names in it), a single face for someone alone.
             ForEach(groups) { group in
-                let placement = cameraTick >= 0 ? FamilyMarker.placement(group, among: groups, proxy: proxy, compact: true) : .init()
-                let alone = group.members[0]
-                Annotation(group.members.count == 1 ? (pets.contains(alone) ? FamilyList.petName(alone) : FamilyList.personName(alone)) : "",
-                           coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, placement)) {
+                let placement = cameraTick >= 0 ? FamilyMarker.placement(group, among: groups, proxy: proxy, mapSize: geo.size, compact: true) : .init()
+                Annotation("", coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, placement)) {
                     FamilyMarker(group: group, pets: pets, place: "", focused: nil, placement: placement, compact: true)
                 }
             }
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
         .onMapCameraChange(frequency: .onEnd) { _ in cameraTick += 1 }
+        }
         }
         // Fits everyone again whenever someone moves.
         .id(located.map { "\($0["latitude"]?.double ?? 0),\($0["longitude"]?.double ?? 0)" }.joined())
