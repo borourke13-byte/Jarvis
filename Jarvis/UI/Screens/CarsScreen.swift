@@ -688,15 +688,19 @@ extension CarPanel {
 
     @ViewBuilder
     fileprivate func lockButton(_ title: String, _ symbol: String, lit: Bool, tint: Color, action: @escaping () -> Void) -> some View {
-        if lit {
-            Button(action: action) { Label(title, systemImage: symbol) }
-                .buttonStyle(.borderedProminent)
-                .tint(tint)
-                .foregroundStyle(Theme.ground)
-        } else {
-            Button(action: action) { Label(title, systemImage: symbol) }
-                .buttonStyle(.bordered)
+        // Drawn by hand so it stays lit even when the Mac window is in the
+        // background (macOS greys out prominent buttons in inactive windows).
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.body.weight(lit ? .semibold : .regular))
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .foregroundStyle(lit ? Theme.ground : Theme.text)
+                .background(Capsule().fill(lit ? tint : Theme.raised))
+                .overlay(Capsule().strokeBorder(lit ? Color.clear : Theme.secondary.opacity(0.4), lineWidth: 1))
+                .contentShape(Capsule())
         }
+        .buttonStyle(.plain)
     }
 
     fileprivate func press(_ action: String, _ lock: HubEntity) {
