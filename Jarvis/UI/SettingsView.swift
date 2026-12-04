@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(HubStore.self) private var hub
     @State private var address = ""
+    @State private var awayAddress = ""
     @State private var token = ""
     @AppStorage("keepScreenOn") private var keepScreenOn = false
     @AppStorage("greetingName") private var greetingName = ""
@@ -18,9 +19,17 @@ struct SettingsView: View {
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
                     #endif
+                TextField("Away address, such as https://….ui.nabu.casa", text: $awayAddress)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    #endif
                 SecureField(hub.settings.hasToken ? "Access token saved. Paste a new one to replace it." : "Paste the access token here", text: $token)
                 Button("Save and connect") {
                     hub.settings.address = address
+                    hub.settings.awayAddress = awayAddress
+                    hub.settings.useAway = false
                     if !token.isEmpty { hub.settings.saveToken(token) }
                     token = ""
                     hub.connect()
@@ -29,7 +38,7 @@ struct SettingsView: View {
             } header: {
                 Text("Home hub")
             } footer: {
-                Text("To make an access token: open the hub in Safari, click your name at the bottom left, open the Security tab, and under Long-lived access tokens choose Create token. Name it Jarvis, copy it, and paste it above. The token is kept in this device's Keychain and never leaves it.")
+                Text("To make an access token: open the hub in Safari, click your name at the bottom left, open the Security tab, and under Long-lived access tokens choose Create token. Name it Jarvis, copy it, and paste it above. The token is kept in this device's Keychain and never leaves it.\n\nThe away address lets Jarvis reach the hub when you're not on the home Wi-Fi. Jarvis switches between the two on its own. If Home Assistant Cloud's Remote access is on, Jarvis fills it in by itself the next time it connects at home.")
             }
 
             Section {
@@ -59,6 +68,9 @@ struct SettingsView: View {
 
             Section("Connection") {
                 LabeledContent("Status", value: statusText)
+                if hub.status == .connected {
+                    LabeledContent("Using", value: hub.connectedAway ? "Away address" : "Home address")
+                }
                 if let heard = hub.lastHeardFrom {
                     LabeledContent("Last heard from the hub", value: heard.relativeText)
                 }
@@ -87,7 +99,10 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.ground)
         .navigationTitle("Settings")
-        .onAppear { address = hub.settings.address }
+        .onAppear {
+            address = hub.settings.address
+            awayAddress = hub.settings.awayAddress
+        }
     }
 
     private var statusText: String {
@@ -103,6 +118,7 @@ struct SettingsView: View {
 struct FamilyHomeField: View {
     let name: String
     @State private var address = ""
+    @State private var awayAddress = ""
     @State private var label = ""
 
     var body: some View {

@@ -70,6 +70,8 @@ final class HubStore {
     private(set) var liveOnlyCameras: Set<String> = []
 
     var settings = HubSettings()
+    /// True when the current connection goes through the away address.
+    private(set) var connectedAway = false
 
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var generation = 0
@@ -101,6 +103,13 @@ final class HubStore {
         socket = task
         task.resume()
         Task { await self.run(task: task, token: token, gen: gen) }
+        // Away from home, homeassistant.local can take a long time to fail.
+        // Give up on an address that hasn't answered in 8 seconds.
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard gen == self.generation, self.status == .connecting else { return }
+            task.cancel(with: .goingAway, reason: nil)
+        }
     }
 
     func disconnect() {
@@ -135,6 +144,7 @@ final class HubStore {
             }
             guard gen == generation else { return }
             status = .connected
+            connectedAway = settings.useAway && settings.hasAwayAddress
             reconnectAttempt = 0
             lastHeardFrom = Date()
             startKeepAlive(task: task, gen: gen)
@@ -155,6 +165,22 @@ final class HubStore {
                 return
             }
             status = .failed(Self.describe(error))
+            connectedAway = false
+            // When one address fails, try the other one next (home Wi-Fi vs away).
+            if settings.hasAwayAddress {
+                settings.useAway.toggle()
+                if reconnectAttempt == 0 || settings.useAway {
+                    // Switch over right away the first time.
+                    let next = generation
+                    Task {
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        guard next == self.generation else { return }
+                        self.connect()
+                    }
+                    reconnectAttempt += 1
+                    return
+                }
+            }
             scheduleReconnect(gen: gen)
         }
     }
@@ -195,6 +221,7 @@ final class HubStore {
             if let user = try? await request(["type": "auth/current_user"]) {
                 userName = user["name"]?.string
             }
+            await learnAwayAddress()
             await loadRegistry()
         } catch {
             return
@@ -209,6 +236,24 @@ final class HubStore {
                 try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             }
         }
+    }
+
+    /// Fills in the away address from the hub when it isn't set yet: the
+    /// Home Assistant Cloud remote address if Remote access is on, else the
+    /// hub's own "external URL" setting. Never replaces an address typed in.
+    private func learnAwayAddress() async {
+        guard !settings.hasAwayAddress else { return }
+        var found: String?
+        if let cloud = try? await request(["type": "cloud/status"]) {
+            let domain = cloud["remote_domain"]?.string
+            let enabled = cloud["prefs"]?["remote_enabled"]?.bool ?? cloud["remote_enabled"]?.bool ?? false
+            if enabled, let domain, !domain.isEmpty { found = "https://" + domain }
+        }
+        if found == nil, let config = try? await request(["type": "get_config"]),
+           let external = config["external_url"]?.string, external.lowercased().hasPrefix("https://") {
+            found = external
+        }
+        if let found { settings.awayAddress = found }
     }
 
     /// Reads which connector made each entity. Runs at connect, and again
