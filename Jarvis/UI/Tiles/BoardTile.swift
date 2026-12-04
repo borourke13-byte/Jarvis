@@ -1147,21 +1147,25 @@ struct FamilyMiniMap: View {
     let people: [HubEntity]
     let pets: [HubEntity]
     let located: [HubEntity]
+    @State private var cameraTick = 0
 
     var body: some View {
+        MapReader { proxy in
+        let groups = FamilyScreen.groups(located)
         Map(initialPosition: .region(FamilyList.mapRegion(located)), interactionModes: []) {
-            ForEach(located) { entity in
-                let isPet = pets.contains(entity)
-                Annotation(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity), coordinate: CLLocationCoordinate2D(
-                    latitude: entity["latitude"]?.double ?? 0,
-                    longitude: entity["longitude"]?.double ?? 0
-                )) {
-                    Circle()
-                        .fill(isPet ? Theme.warm : Theme.accent)
-                        .frame(width: 14, height: 14)
-                        .overlay(Circle().stroke(.white, lineWidth: 2))
+            // Same as the Family screen: a bubble for two or more at one
+            // place (all their names in it), a single face for someone alone.
+            ForEach(groups) { group in
+                let below = FamilyMarker.goesBelow(group, among: groups, proxy: proxy, compact: true) && cameraTick >= 0
+                let alone = group.members[0]
+                Annotation(group.members.count == 1 ? (pets.contains(alone) ? FamilyList.petName(alone) : FamilyList.personName(alone)) : "",
+                           coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, below: below)) {
+                    FamilyMarker(group: group, pets: pets, place: "", focused: nil, below: below, compact: true)
                 }
             }
+        }
+        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .onMapCameraChange(frequency: .onEnd) { _ in cameraTick += 1 }
         }
         // Fits everyone again whenever someone moves.
         .id(located.map { "\($0["latitude"]?.double ?? 0),\($0["longitude"]?.double ?? 0)" }.joined())

@@ -252,6 +252,8 @@ struct FamilyScreen: View {
     @State private var camera: MapCameraPosition?
     /// Who the map is zoomed in on, if anyone.
     @State private var focused: String?
+    /// Bumped when the map stops moving, so bubbles re-check what they'd cover.
+    @State private var cameraTick = 0
     struct PinGroup: Identifiable {
         let id: String
         let coordinate: CLLocationCoordinate2D
@@ -303,34 +305,32 @@ struct FamilyScreen: View {
         let pets = FamilyList.pets(hub)
         let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
         if !located.isEmpty {
+            MapReader { proxy in
+            let groups = Self.groups(located)
             Map(position: Binding(
                 get: { camera ?? .region(FamilyList.mapRegion(located)) },
                 set: { camera = $0 }
             )) {
-                ForEach(Self.groups(located)) { group in
-                    // Someone alone is just their face on the spot; a bubble
-                    // only gathers two or more at one place (Brian, 2026-12-04).
-                    let alone = group.members.count == 1
-                    Annotation("", coordinate: group.coordinate, anchor: alone ? .center : .bottom) {
-                        if alone {
-                            FamilyPin(entity: group.members[0], isPet: pets.contains(group.members[0]), focused: focused == group.members[0].entityId)
-                                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                                .onTapGesture { focus(on: group.members[0], everyone: located) }
-                        } else {
-                        PlaceBubble(
-                            members: group.members,
+                ForEach(groups) { group in
+                    let below = FamilyMarker.goesBelow(group, among: groups, proxy: proxy, compact: false) && cameraTick >= 0
+                    Annotation("", coordinate: group.coordinate, anchor: FamilyMarker.anchor(group, below: below)) {
+                        FamilyMarker(
+                            group: group,
                             pets: pets,
                             place: pets.contains(group.members[0])
                                 ? FamilyList.whereabouts(group.members[0], isPet: true)
                                 : FamilyList.whereabouts(group.members[0]),
-                            focused: focused
+                            focused: focused,
+                            below: below,
+                            compact: false
                         )
                         .onTapGesture { focus(on: group.members[0], everyone: located) }
-                        }
                     }
                 }
             }
+            .onMapCameraChange(frequency: .onEnd) { _ in cameraTick += 1 }
             .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            }
             .frame(height: 360)
             .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
             .overlay(alignment: .topTrailing) {
@@ -413,22 +413,52 @@ struct PlaceBubble: View {
     let pets: [HubEntity]
     let place: String
     let focused: String?
+    /// Hangs under the spot (point up) when above it would cover someone.
+    var below = false
+    /// Smaller faces and names for the board's Family tile.
+    var compact = false
+
+    private static let fill = Color(red: 28 / 255, green: 38 / 255, blue: 50 / 255).opacity(0.95)
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 5) {
-                HStack(spacing: 6) {
+            if below {
+                spot.padding(.bottom, 1)
+                BubbleTail().rotation(.degrees(180)).fill(Self.fill).frame(width: compact ? 12 : 18, height: compact ? 8 : 12)
+                panel
+            } else {
+                panel
+                BubbleTail().fill(Self.fill).frame(width: compact ? 12 : 18, height: compact ? 8 : 12)
+                spot.padding(.top, 1)
+            }
+        }
+        .offset(y: below ? -(compact ? 3.5 : 5) : (compact ? 3.5 : 5)) // centres the dot on the location
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", ") + ", " + place)
+    }
+
+    // The exact spot.
+    private var spot: some View {
+        Circle()
+            .fill(Theme.accent)
+            .frame(width: compact ? 7 : 10, height: compact ? 7 : 10)
+            .shadow(color: Theme.accent.opacity(0.9), radius: compact ? 3 : 5)
+    }
+
+    private var panel: some View {
+            VStack(spacing: compact ? 2 : 5) {
+                HStack(spacing: compact ? 3 : 6) {
                     ForEach(members) { entity in
-                        FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId)
+                        FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: compact ? 20 : 32)
                     }
                 }
-                Text(place)
-                    .font(.system(size: 11, weight: .semibold))
+                Text(compact ? members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", ") : place)
+                    .font(.system(size: compact ? 9 : 11, weight: .semibold))
                     .foregroundStyle(Color(hex: 0xC9D6E3))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, compact ? 6 : 10)
+            .padding(.vertical, compact ? 4 : 8)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(Color(red: 28 / 255, green: 38 / 255, blue: 50 / 255).opacity(0.95))
@@ -438,19 +468,63 @@ struct PlaceBubble: View {
                     .strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
-            BubbleTail()
-                .fill(Color(red: 28 / 255, green: 38 / 255, blue: 50 / 255).opacity(0.95))
-                .frame(width: 18, height: 12)
-            // The exact spot.
-            Circle()
-                .fill(Theme.accent)
-                .frame(width: 10, height: 10)
-                .shadow(color: Theme.accent.opacity(0.9), radius: 5)
-                .padding(.top, 1)
+    }
+}
+
+/// What a place shows on a Family map: one face for someone alone, or a
+/// bubble for two or more, placed so it doesn't cover anyone else.
+struct FamilyMarker: View {
+    let group: FamilyScreen.PinGroup
+    let pets: [HubEntity]
+    let place: String
+    let focused: String?
+    let below: Bool
+    let compact: Bool
+
+    var body: some View {
+        if group.members.count == 1 {
+            let entity = group.members[0]
+            FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: compact ? 20 : 32)
+                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+        } else {
+            PlaceBubble(members: group.members, pets: pets, place: place, focused: focused, below: below, compact: compact)
         }
-        .offset(y: 5) // centres the dot, not its bottom edge, on the location
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", ") + ", " + place)
+    }
+
+    static func anchor(_ group: FamilyScreen.PinGroup, below: Bool) -> UnitPoint {
+        group.members.count == 1 ? .center : (below ? .top : .bottom)
+    }
+
+    /// Roughly how much room a bubble takes on screen, in points.
+    private static func bubbleSize(_ group: FamilyScreen.PinGroup, compact: Bool) -> CGSize {
+        let face: CGFloat = compact ? 20 : 32
+        let gap: CGFloat = compact ? 3 : 6
+        let width = CGFloat(group.members.count) * (face + gap) + (compact ? 12 : 20)
+        let height = face + (compact ? 30 : 52)
+        return CGSize(width: max(width, compact ? 60 : 110), height: height)
+    }
+
+    /// True when the bubble, drawn above its spot, would cover another
+    /// place's face or bubble on screen and there's more room below.
+    static func goesBelow(_ group: FamilyScreen.PinGroup, among groups: [FamilyScreen.PinGroup], proxy: MapProxy, compact: Bool) -> Bool {
+        guard group.members.count > 1, let here = proxy.convert(group.coordinate, to: .local) else { return false }
+        let size = bubbleSize(group, compact: compact)
+        let margin: CGFloat = compact ? 12 : 20
+        func hits(_ rect: CGRect) -> Int {
+            groups.filter { other in
+                guard other.id != group.id, let there = proxy.convert(other.coordinate, to: .local) else { return false }
+                let otherSize = other.members.count == 1 ? CGSize(width: margin * 2, height: margin * 2) : bubbleSize(other, compact: compact)
+                // Other bubbles stand above their spot; faces sit on it.
+                let otherRect = other.members.count == 1
+                    ? CGRect(x: there.x - otherSize.width / 2, y: there.y - otherSize.height / 2, width: otherSize.width, height: otherSize.height)
+                    : CGRect(x: there.x - otherSize.width / 2, y: there.y - otherSize.height, width: otherSize.width, height: otherSize.height)
+                return rect.intersects(otherRect)
+            }.count
+        }
+        let above = CGRect(x: here.x - size.width / 2, y: here.y - size.height, width: size.width, height: size.height)
+        let under = CGRect(x: here.x - size.width / 2, y: here.y, width: size.width, height: size.height)
+        let upHits = hits(above)
+        return upHits > 0 && hits(under) < upHits
     }
 }
 
@@ -470,20 +544,21 @@ struct FamilyPin: View {
     let entity: HubEntity
     let isPet: Bool
     let focused: Bool
+    var size: CGFloat = 32
 
     var body: some View {
         ZStack {
             Circle()
                 .fill(isPet ? Theme.warm : Theme.accent)
-                .frame(width: 32, height: 32)
+                .frame(width: size, height: size)
                 .overlay(Circle().stroke(focused ? Theme.text : Color.white.opacity(0.85), lineWidth: focused ? 3 : 2))
             if isPet {
                 Image(systemName: "pawprint.fill")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: size * 0.44, weight: .bold))
                     .foregroundStyle(Theme.ground)
             } else {
                 Text(String(FamilyList.personName(entity).prefix(1)))
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: size * 0.47, weight: .bold))
                     .foregroundStyle(Theme.ground)
             }
         }
