@@ -555,6 +555,7 @@ final class HubStore {
             }
             guard let data = message["event"]?["data"], let id = data["entity_id"]?.string else { return }
             if let newState = data["new_state"], let entity = HubEntity(json: newState) {
+                noticeDoorbell(entity, oldState: data["old_state"]?["state"]?.string)
                 if entities[id] == nil && platforms[id] == nil && !platforms.isEmpty {
                     reloadRegistrySoon()
                 }
@@ -565,6 +566,34 @@ final class HubStore {
         default:
             break
         }
+    }
+
+    // MARK: Doorbell
+
+    /// A press of the doorbell button, while Jarvis is connected.
+    struct DoorbellRing: Equatable {
+        let at: Date
+        /// The doorbell's camera, to watch live.
+        let camera: String?
+    }
+
+    /// Set each time someone presses the doorbell, so the screen can jump to
+    /// the doorbell's live view.
+    private(set) var doorbellRing: DoorbellRing?
+
+    /// The Nest doorbell's "Chime" event entity changes its state to the time
+    /// of each press. A change from "unavailable" (the hub restarting) or to
+    /// an old time is not a press.
+    private func noticeDoorbell(_ entity: HubEntity, oldState: String?) {
+        guard entity.domain == "event",
+              entity["device_class"]?.string == "doorbell" || entity.entityId.hasSuffix("_chime"),
+              let oldState, oldState != "unavailable", oldState != entity.state,
+              !entity.isOffline,
+              let pressed = HubDate.parse(entity.state), abs(pressed.timeIntervalSinceNow) < 120
+        else { return }
+        let device = deviceIds[entity.entityId]
+        let camera = list("camera").first { device != nil && deviceIds[$0.entityId] == device } ?? doorbellCamera
+        doorbellRing = DoorbellRing(at: Date(), camera: camera?.entityId)
     }
 
     // MARK: Sending

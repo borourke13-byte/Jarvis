@@ -149,9 +149,40 @@ struct CamerasScreen: View {
     @Environment(HubStore.self) private var hub
     /// Only one live stream at a time, to spare the battery cameras.
     @State private var watching: String?
+    /// Shown for a minute after someone presses the doorbell.
+    @State private var ringBanner = false
 
     var body: some View {
+        content
+            .onAppear { answer(hub.doorbellRing) }
+            .onChange(of: hub.doorbellRing) { _, ring in answer(ring) }
+    }
+
+    /// Starts the doorbell's live view and shows the banner for a recent press.
+    private func answer(_ ring: HubStore.DoorbellRing?) {
+        guard let ring, Date().timeIntervalSince(ring.at) < 60 else { return }
+        if let camera = ring.camera, hub.liveOnlyCameras.contains(camera) { watching = camera }
+        ringBanner = true
+        Task {
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            if hub.doorbellRing == ring { ringBanner = false }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let cameras = hub.cameras
+        if ringBanner {
+            HStack(spacing: 10) {
+                Image(systemName: "bell.fill")
+                Text("Someone's at the front door").font(.headline)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Theme.warm.opacity(0.18), in: Capsule())
+            .foregroundStyle(Theme.warm)
+            .padding(.bottom, 4)
+        }
         if cameras.isEmpty {
             NotConnectedNote(
                 title: "No cameras connected yet",

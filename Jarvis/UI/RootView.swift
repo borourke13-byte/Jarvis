@@ -22,6 +22,18 @@ struct RootView: View {
                 applyKeepScreenOn()
             }
             .onChange(of: keepScreenOn) { _, _ in applyKeepScreenOn() }
+            .onChange(of: hub.doorbellRing) { _, ring in
+                // Someone pressed the doorbell: go to its live view. iOS can't
+                // bring Jarvis forward from the background, so only while open.
+                guard ring != nil else { return }
+                #if os(macOS)
+                selection = .area(.cameras)
+                #else
+                guard scenePhase == .active else { return }
+                showingSettings = false
+                if path.last != .cameras { path = [.cameras] }
+                #endif
+            }
             .onAppear(perform: applyKeepScreenOn)
             .task { await greet() }
             .task {
