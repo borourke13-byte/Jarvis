@@ -688,6 +688,13 @@ final class HubStore {
 
     var hasLoaded: Bool { !entities.isEmpty }
 
+    /// The hub switch "Alarm armed" that Google Home automations keep in step
+    /// with the AT&T alarm. Status only: Jarvis never changes it.
+    var alarmMirror: HubEntity? {
+        entities["input_boolean.alarm_armed"]
+            ?? list("input_boolean").first { $0.name.localizedCaseInsensitiveCompare("Alarm armed") == .orderedSame }
+    }
+
     /// Everything one connector made, such as every Fi collar entity.
     func list(platform: String, domain: String? = nil) -> [HubEntity] {
         entities.values

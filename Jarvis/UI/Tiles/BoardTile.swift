@@ -412,7 +412,9 @@ struct SecurityTile: View {
 
     var body: some View {
         let google = GoogleAlarm.shared
-        if google.hasStatus {
+        if let mirror = hub.alarmMirror, !mirror.isOffline {
+            MirrorAlarmTile(entity: mirror)
+        } else if google.hasStatus {
             HStack(spacing: size.isExpanded ? 14 : 8) {
                 Image(systemName: google.symbol)
                     .font(.system(size: (size.isExpanded ? 44 : 32) * size.scale))
@@ -442,6 +444,44 @@ struct SecurityTile: View {
             }
         } else {
             QuietTile(text: "Alarm not connected yet")
+        }
+    }
+}
+
+/// The alarm's armed state as copied into the hub by Google Home
+/// automations (every device, home or away). Status only, no buttons.
+struct MirrorAlarmTile: View {
+    @Environment(\.tileSize) private var size
+    let entity: HubEntity
+    private var google: GoogleAlarm { GoogleAlarm.shared }
+
+    var body: some View {
+        let armed = entity.state == "on"
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: size.isExpanded ? 14 : 8) {
+                Image(systemName: armed ? "lock.shield.fill" : "shield")
+                    .font(.system(size: (size.isExpanded ? 44 : 32) * size.scale))
+                    .foregroundStyle(armed ? Theme.good : Theme.secondary)
+                Text(armed ? "Armed" : "Disarmed")
+                    .font(.system(size: 20 * size.scale, weight: .semibold))
+                    .foregroundStyle(armed ? Theme.good : Theme.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            if google.isAvailable, let summary = google.sensorSummary {
+                Label(summary, systemImage: google.openSensors.isEmpty ? "door.left.hand.closed" : "door.left.hand.open")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(google.openSensors.isEmpty ? Theme.secondary : Theme.warm)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            if size.isExpanded, let changed = entity.lastChanged {
+                Spacer(minLength: 0)
+                Text("Since \(changed.relativeText), via Google Home")
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+            }
         }
     }
 }

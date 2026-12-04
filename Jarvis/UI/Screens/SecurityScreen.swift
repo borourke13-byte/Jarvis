@@ -7,12 +7,17 @@ struct SecurityScreen: View {
     var body: some View {
         let alarms = hub.list("alarm_control_panel")
         let google = GoogleAlarm.shared
-        if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
+        let mirror = hub.alarmMirror
+        if let mirror {
+            MirrorAlarmPanel(entity: mirror)
+        } else if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
             GoogleAlarmPanel()
         }
         if google.isAvailable && !google.sensors.isEmpty {
             GoogleSensorsPanel()
         } else if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
+            EmptyView()
+        } else if mirror != nil {
             EmptyView()
         } else if alarms.isEmpty, google.isAvailable {
             NotConnectedNote(
@@ -62,6 +67,40 @@ struct GoogleAlarmPanel: View {
                     if let updated = alarm.lastUpdated {
                         Text("Updated \(updated.relativeText)").font(.footnote).foregroundStyle(Theme.secondary)
                     }
+                }
+                Text("Arming and disarming happen in the AT&T app.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+}
+
+/// The alarm's armed state from the hub switch "Alarm armed", which Google
+/// Home automations keep in step with the AT&T alarm. Status only.
+struct MirrorAlarmPanel: View {
+    let entity: HubEntity
+
+    var body: some View {
+        let armed = entity.state == "on"
+        Panel(padding: 24) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 16) {
+                    Image(systemName: armed ? "lock.shield.fill" : "shield")
+                        .font(.system(size: 56))
+                        .foregroundStyle(armed ? Theme.good : Theme.secondary)
+                    VStack(alignment: .leading) {
+                        Text("AT&T alarm").font(.headline).foregroundStyle(Theme.secondary)
+                        Text(entity.isOffline ? "Unknown" : (armed ? "Armed" : "Disarmed"))
+                            .font(.largeTitle.weight(.semibold))
+                            .foregroundStyle(armed ? Theme.good : Theme.text)
+                    }
+                    if entity.isOffline { OfflineBadge() }
+                }
+                if let changed = entity.lastChanged {
+                    Text("Since \(changed.relativeText), as reported by Google Home")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
                 }
                 Text("Arming and disarming happen in the AT&T app.")
                     .font(.callout)
