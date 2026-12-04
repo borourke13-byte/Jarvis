@@ -568,11 +568,13 @@ struct CarPanel: View {
                 }
 
                 if let lock {
+                    // The button matching the car's current state is lit:
+                    // green Lock when locked, amber Unlock when unlocked.
+                    let current = Cars.lockStatus(hub, vehicle)?.locked
                     HStack(spacing: 12) {
-                        Button { press("lock", lock) } label: { Label("Lock", systemImage: "lock.fill") }
-                        Button { press("unlock", lock) } label: { Label("Unlock", systemImage: "lock.open.fill") }
+                        lockButton("Lock", "lock.fill", lit: current == true, tint: Theme.good) { press("lock", lock) }
+                        lockButton("Unlock", "lock.open.fill", lit: current == false, tint: Theme.warm) { press("unlock", lock) }
                     }
-                    .buttonStyle(.bordered)
                     .disabled(lock.isOffline)
                     .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
                         carCodeSheet(lock)
@@ -682,6 +684,19 @@ extension CarPanel {
     fileprivate func needsCode(_ lock: HubEntity) -> Bool {
         if let format = lock["code_format"]?.string, !format.isEmpty { return true }
         return false
+    }
+
+    @ViewBuilder
+    fileprivate func lockButton(_ title: String, _ symbol: String, lit: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        if lit {
+            Button(action: action) { Label(title, systemImage: symbol) }
+                .buttonStyle(.borderedProminent)
+                .tint(tint)
+                .foregroundStyle(Theme.ground)
+        } else {
+            Button(action: action) { Label(title, systemImage: symbol) }
+                .buttonStyle(.bordered)
+        }
     }
 
     fileprivate func press(_ action: String, _ lock: HubEntity) {
