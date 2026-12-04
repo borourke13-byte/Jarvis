@@ -137,6 +137,7 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/GoogleHomeTypes.framework",
 			);
 			name = "Remove static GoogleHomeTypes";
 			outputFileListPaths = (
@@ -145,7 +146,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Google Home SDK workaround (see ThirdParty/GoogleHomeSDK/README.md):\n# Xcode sometimes embeds the static GoogleHomeTypes framework, which then\n# fails install with \"did not contain an Info.plist\". iOS builds only.\nif [ \"$PLATFORM_NAME\" = \"iphoneos\" ] || [ \"$PLATFORM_NAME\" = \"iphonesimulator\" ]; then\n  rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/GoogleHomeTypes.framework\"\n  rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/GoogleHomeSDK.framework\"\nfi\n";
+			shellScript = "# Google Home SDK workaround (see ThirdParty/GoogleHomeSDK/README.md):\n# Xcode sometimes embeds the static GoogleHomeTypes framework, which then\n# fails install with \"did not contain an Info.plist\". iOS builds only.\nif [ \"$PLATFORM_NAME\" = \"iphoneos\" ] || [ \"$PLATFORM_NAME\" = \"iphonesimulator\" ]; then\n  rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/GoogleHomeTypes.framework\"\nfi\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
