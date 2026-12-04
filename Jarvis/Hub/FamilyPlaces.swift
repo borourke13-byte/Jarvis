@@ -29,6 +29,8 @@ final class FamilyPlaces {
     /// Homes Brian gave in chat (2026-12-02), used until changed in Settings.
     private static let starting: [String: (address: String, name: String)] = [
         "Gillian": ("195 Southern Valley Ct, Mars, PA", "Gi's Home"),
+        // Brian, 2026-12-04.
+        "Max": ("128 Center St, Findlay, OH", "Max's House"),
     ]
     /// Within this many meters of someone's home counts as home.
     private static let homeRadius: CLLocationDistance = 200
