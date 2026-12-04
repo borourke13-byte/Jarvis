@@ -12,7 +12,15 @@ struct JarvisApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
                 #if os(iOS)
-                .task { await GoogleAlarm.shared.start() }
+                .task {
+                    await GoogleAlarm.shared.start()
+                    // Keep trying while no sensors are showing (the first
+                    // load can fail on a slow or changing network).
+                    while !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 60_000_000_000)
+                        if GoogleAlarm.shared.sensors.isEmpty { await GoogleAlarm.shared.refreshIfStale() }
+                    }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     // Pick up devices added in Google Home without a force-quit.
                     if phase == .active { Task { await GoogleAlarm.shared.refreshIfStale() } }

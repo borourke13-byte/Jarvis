@@ -179,6 +179,9 @@ final class HubStore {
     private func networkChanged(_ state: NetworkState) {
         let old = network
         network = state
+        #if os(iOS)
+        if state.satisfied && state != old { Task { await GoogleAlarm.shared.refreshIfStale() } }
+        #endif
         guard settings.hasToken, state != old else { return }
         guard state.satisfied else {
             if status != .connected, let problem = state.problem { status = .failed(problem) }

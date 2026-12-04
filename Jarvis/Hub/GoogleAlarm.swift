@@ -187,10 +187,22 @@ final class GoogleAlarm {
         guard !started else { return }
         started = true
         if let home = await Home.restoreSession() {
+            log("Launch: Google session restored")
             await use(home)
         } else {
+            log("Launch: no Google session restored")
             link = .notConnected
         }
+    }
+
+    /// The last 40 Google Home events (state changes and errors, no names or
+    /// IDs) in Application Support/google-log.txt, to see why sensors are missing.
+    private var events: [String] = []
+    private func log(_ event: String) {
+        events.append("\(Date().formatted(date: .omitted, time: .standard))  \(event)")
+        events = Array(events.suffix(40))
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        try? events.joined(separator: "\n").write(to: base.appendingPathComponent("google-log.txt"), atomically: true, encoding: .utf8)
     }
 
     /// The Settings button. Opens Google's own sign-in and permission sheet.
@@ -236,6 +248,7 @@ final class GoogleAlarm {
             knownDeviceIDs = Set(devices.map(\.id))
             await describe(devices)
             watchSensors(devices)
+            log("Loaded \(devices.count) devices, \(sensors.count) sensors")
 
             // The alarm is a Security System device, but accept any device
             // that carries the ArmDisarm trait under some other type.
@@ -377,14 +390,40 @@ final class GoogleAlarm {
     /// device list again (at most once a minute) and, only if devices were
     /// added or removed, rebuilds the list. Existing subscriptions are left
     /// alone otherwise. Read only.
+    /// Runs when Jarvis comes to the foreground, when the network changes,
+    /// and every minute while no sensors are showing. Picks up new devices,
+    /// and recovers when the launch-time session restore or device load
+    /// failed (seen when Jarvis opened on a slow or changing network).
     func refreshIfStale() async {
-        guard let home, link == .connected, !askingConsent else { return }
-        if let last = lastDeviceQuery, Date().timeIntervalSince(last) < 60 { return }
+        guard !askingConsent, !refreshing, link != .needsReconnect, link != .connecting else { return }
+        refreshing = true
+        defer { refreshing = false }
+        guard let home else {
+            guard started, let restored = await Home.restoreSession() else { return }
+            log("Retry: Google session restored")
+            await use(restored)
+            return
+        }
+        if !sensors.isEmpty, let last = lastDeviceQuery, Date().timeIntervalSince(last) < 60 { return }
         lastDeviceQuery = Date()
-        guard let devices = try? await home.devices(enableMultipartDevices: true).list() else { return }
-        if Set(devices.map(\.id)) != knownDeviceIDs {
+        let devices: Set<HomeDevice>
+        do {
+            devices = try await home.devices(enableMultipartDevices: true).list()
+        } catch {
+            log("Retry: device list failed: \(Self.describeError(error))")
+            return
+        }
+        if Set(devices.map(\.id)) != knownDeviceIDs || sensors.isEmpty {
+            log("Retry: reloading devices")
             await use(home)
         }
+    }
+    private var refreshing = false
+
+    private static func describeError(_ error: Error) -> String {
+        if let homeError = error as? HomeError { return "HomeError \(homeError.code)" }
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code)"
     }
 
     /// Opens Google's sheet for changing which homes and devices Jarvis can see.
@@ -455,6 +494,7 @@ final class GoogleAlarm {
     }
 
     private func handle(_ failure: Error) {
+        log("Error: \(Self.describeError(failure))")
         if let homeError = failure as? HomeError {
             switch homeError.code {
             case .permissionDenied, .unauthenticated:
