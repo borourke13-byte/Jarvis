@@ -448,16 +448,34 @@ struct PlaceBubble: View {
     }
 
     private var panel: some View {
-            VStack(spacing: compact ? 2 : 5) {
-                HStack(spacing: compact ? 3 : 6) {
-                    ForEach(members) { entity in
-                        FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: compact ? 20 : 32)
+            Group {
+                if compact {
+                    // Board tile: each face sits centred over its own name.
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(members) { entity in
+                            VStack(spacing: 2) {
+                                FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: 20)
+                                Text(pets.contains(entity) ? FamilyList.petName(entity) : FamilyList.personName(entity))
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(Color(hex: 0xC9D6E3))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+                        }
+                    }
+                } else {
+                    VStack(spacing: 5) {
+                        HStack(spacing: 6) {
+                            ForEach(members) { entity in
+                                FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: 32)
+                            }
+                        }
+                        Text(place)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(hex: 0xC9D6E3))
+                            .lineLimit(1)
                     }
                 }
-                Text(compact ? members.map { pets.contains($0) ? FamilyList.petName($0) : FamilyList.personName($0) }.joined(separator: ", ") : place)
-                    .font(.system(size: compact ? 9 : 11, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0xC9D6E3))
-                    .lineLimit(1)
             }
             .padding(.horizontal, compact ? 6 : 10)
             .padding(.vertical, compact ? 4 : 8)
@@ -501,7 +519,12 @@ struct FamilyMarker: View {
     private static func bubbleSize(_ group: FamilyScreen.PinGroup, compact: Bool) -> CGSize {
         let face: CGFloat = compact ? 20 : 32
         let gap: CGFloat = compact ? 3 : 6
-        let width = CGFloat(group.members.count) * (face + gap) + (compact ? 12 : 20)
+        let width = compact
+            // Each column is as wide as its name (about 5.5 pt a letter at 9 pt).
+            ? group.members.reduce(CGFloat(12)) { total, entity in
+                total + max(face, CGFloat(FamilyList.personName(entity).count) * 5.5) + 8
+            }
+            : CGFloat(group.members.count) * (face + gap) + 20
         let height = face + (compact ? 26 : 43)
         return CGSize(width: max(width, compact ? 60 : 110), height: height)
     }
