@@ -568,12 +568,12 @@ struct CarPanel: View {
                 }
 
                 if let lock {
-                    // The button matching the car's current state is lit:
-                    // green Lock when locked, amber Unlock when unlocked.
+                    // The button matching the car's current state is lit and
+                    // says so: green "Locked", or amber "Unlocked".
                     let current = Cars.lockStatus(hub, vehicle)?.locked
                     HStack(spacing: 12) {
-                        lockButton("Lock", "lock.fill", lit: current == true, tint: Theme.good) { press("lock", lock) }
-                        lockButton("Unlock", "lock.open.fill", lit: current == false, tint: Theme.warm) { press("unlock", lock) }
+                        lockButton(current == true ? "Locked" : "Lock", "lock.fill", lit: current == true, tint: Theme.good) { press("lock", lock) }
+                        lockButton(current == false ? "Unlocked" : "Unlock", "lock.open.fill", lit: current == false, tint: Theme.warm) { press("unlock", lock) }
                     }
                     .disabled(lock.isOffline)
                     .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
