@@ -107,6 +107,8 @@ enum TileStatus {
         case .lights:
             return Lighting.all(hub).contains { $0.state == "on" } ? Theme.warm : nil
         case .security:
+            let google = GoogleAlarm.shared
+            if google.hasStatus { return google.armState == .alarm || google.armState == .preAlarm ? Theme.alert : nil }
             return hub.list("alarm_control_panel").first?.state == "triggered" ? Theme.alert : nil
         default:
             return nil
@@ -408,7 +410,21 @@ struct SecurityTile: View {
     @Environment(\.tileSize) private var size
 
     var body: some View {
-        if let alarm = hub.list("alarm_control_panel").first {
+        let google = GoogleAlarm.shared
+        if google.hasStatus {
+            HStack(spacing: size.isExpanded ? 14 : 8) {
+                Image(systemName: google.symbol)
+                    .font(.system(size: (size.isExpanded ? 44 : 32) * size.scale))
+                    .foregroundStyle(google.stateColor)
+                Text(google.stateText)
+                    .font(.system(size: 20 * size.scale, weight: .semibold))
+                    .foregroundStyle(google.armState == .disarmed ? Theme.text : google.stateColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+        } else if google.link == .needsReconnect {
+            QuietTile(text: "Reconnect Google Home in Settings")
+        } else if let alarm = hub.list("alarm_control_panel").first {
             HStack(spacing: size.isExpanded ? 14 : 8) {
                 Image(systemName: alarm.state.hasPrefix("armed") ? "lock.shield.fill" : "shield")
                     .font(.system(size: (size.isExpanded ? 44 : 32) * size.scale))

@@ -84,6 +84,8 @@ struct SettingsView: View {
             }
 
             #if os(iOS)
+            GoogleHomeSection()
+
             Section {
                 Toggle("Keep the screen on", isOn: $keepScreenOn)
             } footer: {
@@ -142,3 +144,36 @@ struct FamilyHomeField: View {
         }
     }
 }
+
+#if os(iOS)
+/// Connects Jarvis to Google Home so it can show the AT&T alarm's status.
+/// Read only: Jarvis never arms or disarms through Google.
+struct GoogleHomeSection: View {
+    private var alarm: GoogleAlarm { GoogleAlarm.shared }
+
+    var body: some View {
+        Section {
+            LabeledContent("Status", value: alarm.statusText)
+            if let updated = alarm.lastUpdated, alarm.hasStatus {
+                LabeledContent("Last update", value: updated.relativeText)
+            }
+            switch alarm.link {
+            case .unavailable:
+                EmptyView()
+            case .notConnected:
+                Button("Connect Google Home") { Task { await alarm.connect() } }
+            case .connecting:
+                Button("Connecting…") {}.disabled(true)
+            case .connected:
+                Button("Reconnect") { Task { await alarm.connect() } }
+            case .needsReconnect:
+                Button("Reconnect Google Home") { Task { await alarm.reconnect() } }
+            }
+        } header: {
+            Text("Google Home")
+        } footer: {
+            Text("Lets Jarvis show whether the AT&T Connected Life alarm is armed. Google asks you to sign in and choose what to share; share the alarm system. Jarvis only reads its status. Arming and disarming stay in the AT&T app.")
+        }
+    }
+}
+#endif

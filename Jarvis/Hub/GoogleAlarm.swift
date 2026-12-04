@@ -1,0 +1,237 @@
+import SwiftUI
+#if os(iOS) && canImport(GoogleHomeSDK)
+import Combine
+import GoogleHomeSDK
+import GoogleHomeTypes
+#endif
+
+/// The AT&T Connected Life alarm's status, read from Google Home.
+///
+/// STATUS ONLY. This never sends a command to the alarm: arming and disarming
+/// happen in the AT&T app. It exists on every platform so views can ask about
+/// it, but it only does anything on iPhone and iPad, where the Google Home SDK
+/// is linked. On the Mac `isAvailable` is false and it stays quiet.
+@MainActor
+@Observable
+final class GoogleAlarm {
+    static let shared = GoogleAlarm()
+
+    enum Link: Equatable {
+        case unavailable      // Mac, or a build without the SDK
+        case notConnected     // never signed in
+        case connecting
+        case connected        // signed in and reading
+        case needsReconnect   // permission denied or expired
+    }
+
+    enum ArmState: Equatable {
+        case armed, disarmed, preAlarm, alarm, exitCountdown, unknown
+    }
+
+    private(set) var link: Link = .unavailable
+    private(set) var name: String?
+    private(set) var armState: ArmState?
+    private(set) var isArmed: Bool?
+    /// The level's name as the alarm reports it, such as "Away" or "Stay".
+    private(set) var currentArmLevel: String?
+    private(set) var lastUpdated: Date?
+    private(set) var error: String?
+
+    var isAvailable: Bool { link != .unavailable }
+    /// True once an alarm has reported its state.
+    var hasStatus: Bool { link == .connected && armState != nil }
+
+    /// "Disarmed", "Armed · Away", "Alarm!" and so on.
+    var stateText: String {
+        switch armState {
+        case .armed?:
+            if let level = currentArmLevel, !level.isEmpty { return "Armed · \(level)" }
+            return "Armed"
+        case .disarmed?: return "Disarmed"
+        case .preAlarm?: return "Entry delay"
+        case .alarm?: return "Alarm!"
+        case .exitCountdown?:
+            if let level = currentArmLevel, !level.isEmpty { return "Arming · \(level)" }
+            return "Arming…"
+        case .unknown?, nil: return "Status unknown"
+        }
+    }
+
+    var stateColor: Color {
+        switch armState {
+        case .armed?: return Theme.good
+        case .alarm?, .preAlarm?: return Theme.alert
+        case .exitCountdown?: return Theme.warm
+        default: return Theme.secondary
+        }
+    }
+
+    var symbol: String {
+        switch armState {
+        case .armed?, .exitCountdown?: return "lock.shield.fill"
+        case .alarm?, .preAlarm?: return "exclamationmark.shield.fill"
+        default: return "shield"
+        }
+    }
+
+    /// What Settings shows under the button.
+    var statusText: String {
+        switch link {
+        case .unavailable: return "Only on iPhone and iPad"
+        case .notConnected: return "Not connected"
+        case .connecting: return "Connecting…"
+        case .needsReconnect: return error ?? "Google Home needs you to sign in again"
+        case .connected:
+            if let error { return error }
+            if let name, armState != nil { return "Connected · \(name): \(stateText)" }
+            return "Connected · looking for the alarm…"
+        }
+    }
+
+    #if os(iOS) && canImport(GoogleHomeSDK)
+
+    private static let teamID = "32Y5PZVYKF"
+    private static let clientID = "963298971150-0h4fq35bbsanbco1kpu6caop26a90dsv.apps.googleusercontent.com"
+
+    private var home: Home?
+    private var subscription: AnyCancellable?
+    private var started = false
+
+    private init() {
+        Home.configure {
+            $0.teamID = Self.teamID
+            $0.clientID = Self.clientID
+        }
+        link = .notConnected
+    }
+
+    /// Called once at launch: picks up an earlier Google sign-in without
+    /// showing anything. Never opens the sign-in sheet by itself.
+    func start() async {
+        guard !started else { return }
+        started = true
+        if let home = await Home.restoreSession() {
+            await use(home)
+        } else {
+            link = .notConnected
+        }
+    }
+
+    /// The Settings button. Opens Google's own sign-in and permission sheet.
+    func connect() async {
+        link = .connecting
+        error = nil
+        do {
+            if let home {
+                await home.permissions.presentPermissionsUpdate()
+                await use(home)
+            } else {
+                let home = try await Home.connect()
+                await use(home)
+            }
+        } catch {
+            handle(error)
+        }
+    }
+
+    /// Reconnect after a denial or an expired grant: sign out of the old
+    /// session first so Google shows its sheet again.
+    func reconnect() async {
+        subscription = nil
+        if let home { await home.disconnect() }
+        home = nil
+        clearStatus()
+        link = .notConnected
+        await connect()
+    }
+
+    private func use(_ home: Home) async {
+        self.home = home
+        link = .connected
+        error = nil
+        do {
+            // A cheap read that fails with permissionDenied if the grant is gone.
+            _ = try await home.structures().list()
+            let devices = try await home.devices().list()
+            guard let device = devices.first(where: { $0.types.contains(GoogleSecuritySystemDeviceType.self) }) else {
+                clearStatus()
+                error = "Connected, but Google Home has no alarm system shared with Jarvis"
+                return
+            }
+            name = device.name
+            if let system = await device.types.get(GoogleSecuritySystemDeviceType.self) {
+                apply(system)
+            }
+            subscription = device.types.subscribe(GoogleSecuritySystemDeviceType.self)
+                .receive(on: DispatchQueue.main)
+                .sink(
+                    receiveCompletion: { [weak self] completion in
+                        if case .failure(let failure) = completion {
+                            MainActor.assumeIsolated { self?.handle(failure) }
+                        }
+                    },
+                    receiveValue: { [weak self] system in
+                        MainActor.assumeIsolated { self?.apply(system) }
+                    }
+                )
+        } catch {
+            handle(error)
+        }
+    }
+
+    private func apply(_ system: GoogleSecuritySystemDeviceType) {
+        guard let attributes = system.googleTraits.armDisarmTrait?.attributes else { return }
+        isArmed = attributes.isArmed
+        switch attributes.armState {
+        case .armed?: armState = .armed
+        case .disarmed?: armState = .disarmed
+        case .preAlarm?: armState = .preAlarm
+        case .alarm?: armState = .alarm
+        case .exitCountdown?: armState = .exitCountdown
+        default: armState = attributes.isArmed == true ? .armed : (attributes.isArmed == false ? .disarmed : .unknown)
+        }
+        let levelID = attributes.currentArmLevel ?? attributes.targetArmLevel
+        currentArmLevel = levelID.map { id in
+            attributes.availableArmLevels?.levels
+                .first { $0.level == id }?
+                .levelValues.first?.levelSynonym.first ?? id
+        }
+        lastUpdated = Date()
+        error = nil
+    }
+
+    private func handle(_ failure: Error) {
+        if let homeError = failure as? HomeError {
+            switch homeError.code {
+            case .permissionDenied, .unauthenticated:
+                link = .needsReconnect
+                error = "Google Home access was turned off or has expired"
+                clearStatus()
+                return
+            case .cancelled:
+                link = home == nil ? .notConnected : .connected
+                return
+            default:
+                break
+            }
+        }
+        if home == nil { link = .notConnected }
+        error = "Couldn't reach Google Home: \(failure.localizedDescription)"
+    }
+
+    #else
+
+    private init() {}
+    func start() async {}
+    func connect() async {}
+    func reconnect() async {}
+
+    #endif
+
+    private func clearStatus() {
+        name = nil
+        armState = nil
+        isArmed = nil
+        currentArmLevel = nil
+    }
+}

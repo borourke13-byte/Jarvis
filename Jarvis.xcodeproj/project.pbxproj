@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A1B2C3D4E5F6000000000104 /* GoogleHomeSDK in Frameworks */ = {isa = PBXBuildFile; platformFilters = (ios, ); productRef = A1B2C3D4E5F6000000000102 /* GoogleHomeSDK */; };
+		A1B2C3D4E5F6000000000105 /* GoogleHomeTypes in Frameworks */ = {isa = PBXBuildFile; platformFilters = (ios, ); productRef = A1B2C3D4E5F6000000000103 /* GoogleHomeTypes */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F6000000000001 /* Jarvis.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Jarvis.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -23,6 +28,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1B2C3D4E5F6000000000104 /* GoogleHomeSDK in Frameworks */,
+				A1B2C3D4E5F6000000000105 /* GoogleHomeTypes in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -55,6 +62,7 @@
 				A1B2C3D4E5F6000000000007 /* Sources */,
 				A1B2C3D4E5F6000000000003 /* Frameworks */,
 				A1B2C3D4E5F6000000000008 /* Resources */,
+				A1B2C3D4E5F6000000000106 /* Remove static GoogleHomeTypes */,
 			);
 			buildRules = (
 			);
@@ -65,6 +73,8 @@
 			);
 			name = Jarvis;
 			packageProductDependencies = (
+				A1B2C3D4E5F6000000000102 /* GoogleHomeSDK */,
+				A1B2C3D4E5F6000000000103 /* GoogleHomeTypes */,
 			);
 			productName = Jarvis;
 			productReference = A1B2C3D4E5F6000000000001 /* Jarvis.app */;
@@ -94,6 +104,9 @@
 			);
 			mainGroup = A1B2C3D4E5F6000000000004;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A1B2C3D4E5F6000000000101 /* XCLocalSwiftPackageReference "ThirdParty/GoogleHomeSDK" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A1B2C3D4E5F6000000000005 /* Products */;
 			projectDirPath = "";
@@ -113,6 +126,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A1B2C3D4E5F6000000000106 /* Remove static GoogleHomeTypes */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Remove static GoogleHomeTypes";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# Google Home SDK workaround (see ThirdParty/GoogleHomeSDK/README.md):\n# Xcode sometimes embeds the static GoogleHomeTypes framework, which then\n# fails install with \"did not contain an Info.plist\". iOS builds only.\nif [ \"$PLATFORM_NAME\" = \"iphoneos\" ] || [ \"$PLATFORM_NAME\" = \"iphonesimulator\" ]; then\n  rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/GoogleHomeTypes.framework\"\n  rm -rf \"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/GoogleHomeSDK.framework\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A1B2C3D4E5F6000000000007 /* Sources */ = {
@@ -172,6 +207,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Support/Jarvis-iOS.entitlements;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 32Y5PZVYKF;
@@ -213,6 +250,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphone*]" = Support/Jarvis-iOS.entitlements;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 32Y5PZVYKF;
@@ -271,6 +310,26 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A1B2C3D4E5F6000000000101 /* XCLocalSwiftPackageReference "ThirdParty/GoogleHomeSDK" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ThirdParty/GoogleHomeSDK;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		A1B2C3D4E5F6000000000102 /* GoogleHomeSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1B2C3D4E5F6000000000101 /* XCLocalSwiftPackageReference "ThirdParty/GoogleHomeSDK" */;
+			productName = GoogleHomeSDK;
+		};
+		A1B2C3D4E5F6000000000103 /* GoogleHomeTypes */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1B2C3D4E5F6000000000101 /* XCLocalSwiftPackageReference "ThirdParty/GoogleHomeSDK" */;
+			productName = GoogleHomeTypes;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A1B2C3D4E5F6000000000009 /* Project object */;
 }

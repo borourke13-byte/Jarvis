@@ -10,6 +10,9 @@ struct JarvisApp: App {
                 .environment(hub)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                #if os(iOS)
+                .task { await GoogleAlarm.shared.start() }
+                #endif
         }
         #if os(macOS)
         .defaultSize(width: 1440, height: 900)

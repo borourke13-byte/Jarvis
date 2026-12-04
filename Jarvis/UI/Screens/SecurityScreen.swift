@@ -6,14 +6,57 @@ struct SecurityScreen: View {
 
     var body: some View {
         let alarms = hub.list("alarm_control_panel")
-        if alarms.isEmpty {
+        let google = GoogleAlarm.shared
+        if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
+            GoogleAlarmPanel()
+        } else if alarms.isEmpty {
             NotConnectedNote(
                 title: "The AT&T Connected Life alarm isn't connected yet",
                 detail: "Once the hub can reach it, you'll be able to arm it here with one tap. Disarming will always need your PIN."
             )
         }
-        ForEach(alarms) { alarm in
-            AlarmPanel(entity: alarm)
+        if !(google.isAvailable && google.hasStatus) {
+            ForEach(alarms) { alarm in
+                AlarmPanel(entity: alarm)
+            }
+        }
+    }
+}
+
+/// The alarm as Google Home reports it (iPhone and iPad). Status only:
+/// there are no buttons that arm or disarm.
+struct GoogleAlarmPanel: View {
+    private var alarm: GoogleAlarm { GoogleAlarm.shared }
+
+    var body: some View {
+        Panel(padding: 24) {
+            VStack(alignment: .leading, spacing: 16) {
+                if alarm.link == .needsReconnect {
+                    Label("Reconnect Google Home", systemImage: "exclamationmark.triangle")
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(Theme.warm)
+                    Text("Google Home access was turned off or has expired, so Jarvis can't see the alarm. Open Settings and choose Reconnect Google Home.")
+                        .foregroundStyle(Theme.secondary)
+                } else {
+                    HStack(spacing: 16) {
+                        Image(systemName: alarm.symbol)
+                            .font(.system(size: 56))
+                            .foregroundStyle(alarm.stateColor)
+                        VStack(alignment: .leading) {
+                            Text(alarm.name ?? "Alarm").font(.headline).foregroundStyle(Theme.secondary)
+                            Text(alarm.stateText)
+                                .font(.largeTitle.weight(.semibold))
+                                .foregroundStyle(alarm.armState == .disarmed ? Theme.text : alarm.stateColor)
+                        }
+                    }
+                    if let updated = alarm.lastUpdated {
+                        Text("Updated \(updated.relativeText)").font(.footnote).foregroundStyle(Theme.secondary)
+                    }
+                }
+                Text("Arming and disarming happen in the AT&T app.")
+                    .font(.callout)
+                    .foregroundStyle(Theme.secondary)
+            }
         }
     }
 }
