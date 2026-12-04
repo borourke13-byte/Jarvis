@@ -75,6 +75,18 @@ struct SettingsView: View {
                     LabeledContent("Last heard from the hub", value: heard.relativeText)
                 }
                 LabeledContent("Devices reported", value: "\(hub.entities.count)")
+                if !hub.attempts.isEmpty {
+                    DisclosureGroup("Connection details") {
+                        ForEach(hub.attempts) { attempt in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(attempt.away ? "Away" : "Home") address · \(attempt.result)")
+                                Text("\(attempt.at.formatted(date: .omitted, time: .standard)) · \(String(format: "%.1f", attempt.seconds)) s\(attempt.network.isEmpty ? "" : " · \(attempt.network)")")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.secondary)
+                            }
+                        }
+                    }
+                }
                 if hub.settings.hasToken {
                     Button("Forget the access token", role: .destructive) {
                         hub.settings.forgetToken()

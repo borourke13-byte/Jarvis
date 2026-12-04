@@ -849,7 +849,7 @@ struct CamerasTile: View {
     @State private var live = false
 
     var body: some View {
-        let cameras = hub.list("camera")
+        let cameras = hub.cameras
         if cameras.isEmpty {
             QuietTile(text: "Nest doorbell and cameras aren't connected yet")
         } else {

@@ -151,7 +151,7 @@ struct CamerasScreen: View {
     @State private var watching: String?
 
     var body: some View {
-        let cameras = hub.list("camera")
+        let cameras = hub.cameras
         if cameras.isEmpty {
             NotConnectedNote(
                 title: "No cameras connected yet",

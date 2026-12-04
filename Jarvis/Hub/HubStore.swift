@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 
 enum HubError: LocalizedError {
@@ -17,6 +18,16 @@ enum HubError: LocalizedError {
         case .hub(let message): return message
         }
     }
+}
+
+/// One try at reaching the hub, for Settings > Connection details.
+struct ConnectionAttempt: Codable, Identifiable, Equatable {
+    var id = UUID()
+    let at: Date
+    let away: Bool
+    let seconds: Double
+    let network: String
+    let result: String
 }
 
 /// Holds the live connection to Home Assistant and the current state of
@@ -82,13 +93,106 @@ final class HubStore {
     @ObservationIgnored private var keepAliveTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
 
+    /// The last 10 connection attempts, newest first, for Settings >
+    /// Connection details. Holds which address kind, how long, and the
+    /// outcome; never the token or the host name.
+    private(set) var attempts: [ConnectionAttempt] = []
+    /// What the device's network looks like now (from NWPathMonitor).
+    private(set) var network = NetworkState()
+
+    @ObservationIgnored private let session: URLSession
+    @ObservationIgnored private let pathMonitor = NWPathMonitor()
+    @ObservationIgnored private var attemptStarted = Date()
+    @ObservationIgnored private var attemptAway = false
+    @ObservationIgnored private var timedOutGeneration: Int?
+    @ObservationIgnored private var pingCheck: UUID?
+    private static let attemptsKey = "hubConnectionAttempts"
+    private static let homeTimeout: UInt64 = 8
+    private static let awayTimeout: UInt64 = 20
+
     init() {
+        // Our own session, so cellular and Low Data Mode are always allowed
+        // and a missing network fails at once instead of waiting.
+        let config = URLSessionConfiguration.default
+        config.allowsCellularAccess = true
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.waitsForConnectivity = false
+        session = URLSession(configuration: config)
+        if let data = UserDefaults.standard.data(forKey: Self.attemptsKey),
+           let saved = try? JSONDecoder().decode([ConnectionAttempt].self, from: data) {
+            attempts = saved
+        }
+        startPathMonitor()
         if settings.hasToken { connect() }
+    }
+
+    // MARK: Network
+
+    struct NetworkState: Equatable {
+        var known = false
+        var satisfied = true
+        /// On Wi-Fi or Ethernet, where the home address can work.
+        var local = true
+        /// Why there's no usable network, in words, when there isn't one.
+        var problem: String?
+    }
+
+    private func startPathMonitor() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            var state = NetworkState()
+            state.known = true
+            state.satisfied = path.status == .satisfied
+            state.local = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
+            if path.status != .satisfied {
+                switch path.unsatisfiedReason {
+                case .cellularDenied:
+                    state.problem = "Jarvis isn't allowed to use cellular data. Turn it on in Settings > Jarvis > Cellular Data."
+                case .wifiDenied:
+                    state.problem = "Jarvis isn't allowed to use Wi-Fi. Turn it on in Settings > Jarvis."
+                case .localNetworkDenied:
+                    state.problem = "Jarvis isn't allowed on the local network. Turn on Local Network in Settings > Jarvis."
+                default:
+                    state.problem = "This device has no internet connection."
+                }
+            }
+            Task { @MainActor in self?.networkChanged(state) }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "jarvis.network"))
+    }
+
+    private func networkChanged(_ state: NetworkState) {
+        let old = network
+        network = state
+        guard settings.hasToken, state != old else { return }
+        guard state.satisfied else {
+            if status != .connected, let problem = state.problem { status = .failed(problem) }
+            return
+        }
+        let wantsAway = settings.hasAwayAddress && !state.local
+        switch status {
+        case .connected:
+            // A home connection can't survive leaving the Wi-Fi.
+            if !connectedAway && !state.local { reconnectNow(away: wantsAway) }
+        case .connecting:
+            if wantsAway && !attemptAway { reconnectNow(away: true) }
+        default:
+            // Back on Wi-Fi: try home first. Off it: go straight to away.
+            reconnectNow(away: wantsAway)
+        }
+    }
+
+    private func reconnectNow(away: Bool) {
+        settings.useAway = away && settings.hasAwayAddress
+        reconnectAttempt = 0
+        connect()
     }
 
     // MARK: Connection
 
     func connect() {
+        // Off Wi-Fi, the home address (homeassistant.local) can't work.
+        if network.known, !network.local, settings.hasAwayAddress { settings.useAway = true }
         guard let token = settings.token, let url = settings.webSocketURL else {
             disconnect()
             status = .notSetUp
@@ -98,16 +202,21 @@ final class HubStore {
         generation += 1
         let gen = generation
         status = .connecting
-        let task = URLSession.shared.webSocketTask(with: url)
+        attemptStarted = Date()
+        attemptAway = settings.useAway && settings.hasAwayAddress
+        let task = session.webSocketTask(with: url)
         task.maximumMessageSize = 64 * 1024 * 1024 // get_states can be large
         socket = task
         task.resume()
         Task { await self.run(task: task, token: token, gen: gen) }
-        // Away from home, homeassistant.local can take a long time to fail.
-        // Give up on an address that hasn't answered in 8 seconds.
+        // Give up on an address that hasn't let us sign in by then: 8 seconds
+        // for home (homeassistant.local can hang away from home), 20 for away
+        // (cellular can be slow).
+        let wait = attemptAway ? Self.awayTimeout : Self.homeTimeout
         Task {
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
             guard gen == self.generation, self.status == .connecting else { return }
+            self.timedOutGeneration = gen
             task.cancel(with: .goingAway, reason: nil)
         }
     }
@@ -121,11 +230,39 @@ final class HubStore {
         failPending(HubError.notConnected)
     }
 
-    /// Called when the app comes back to the screen.
+    /// Called when the app comes back to the screen. A connection that went
+    /// quiet while Jarvis was in the background is checked with a ping and
+    /// replaced if it doesn't answer within 5 seconds.
     func reconnectIfNeeded() {
+        guard settings.hasToken else { return }
         switch status {
-        case .connected, .connecting: return
-        default: if settings.hasToken { connect() }
+        case .connecting:
+            return
+        case .connected:
+            if !connectedAway && network.known && !network.local {
+                reconnectNow(away: true)
+                return
+            }
+            guard let task = socket else { connect(); return }
+            let check = UUID()
+            pingCheck = check
+            let gen = generation
+            task.sendPing { error in
+                Task { @MainActor in
+                    guard self.pingCheck == check else { return }
+                    self.pingCheck = nil
+                    if error != nil, gen == self.generation { self.connect() }
+                }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard self.pingCheck == check, gen == self.generation else { return }
+                self.pingCheck = nil
+                self.connect()
+            }
+        default:
+            reconnectAttempt = 0
+            connect()
         }
     }
 
@@ -144,7 +281,8 @@ final class HubStore {
             }
             guard gen == generation else { return }
             status = .connected
-            connectedAway = settings.useAway && settings.hasAwayAddress
+            connectedAway = attemptAway
+            record(away: attemptAway, result: "Connected")
             reconnectAttempt = 0
             lastHeardFrom = Date()
             startKeepAlive(task: task, gen: gen)
@@ -157,27 +295,38 @@ final class HubStore {
             }
         } catch {
             guard gen == generation else { return }
+            let wasConnected = status == .connected
+            let timedOut = timedOutGeneration == gen
             failPending(error)
             keepAliveTask?.cancel()
             socket = nil
+            connectedAway = false
             if let hubError = error as? HubError, case .badToken = hubError {
                 status = .failed(HubError.badToken.localizedDescription)
+                record(away: attemptAway, result: "Token not accepted")
                 return
             }
-            status = .failed(Self.describe(error))
-            connectedAway = false
+            let reason = connectionProblem(error, away: attemptAway, timedOut: timedOut, wasConnected: wasConnected)
+            status = .failed(reason)
+            record(away: attemptAway, result: wasConnected ? "Dropped: \(Self.code(error))" : (timedOut ? "No answer in \(attemptAway ? Self.awayTimeout : Self.homeTimeout) s" : Self.code(error)))
+            // Off Wi-Fi only the away address can work: keep trying it.
+            if network.known, !network.local, settings.hasAwayAddress {
+                settings.useAway = true
+                scheduleReconnect(gen: gen)
+                return
+            }
             // When one address fails, try the other one next (home Wi-Fi vs away).
             if settings.hasAwayAddress {
                 settings.useAway.toggle()
                 if reconnectAttempt == 0 || settings.useAway {
                     // Switch over right away the first time.
+                    reconnectAttempt += 1
                     let next = generation
                     Task {
                         try? await Task.sleep(nanoseconds: 500_000_000)
                         guard next == self.generation else { return }
                         self.connect()
                     }
-                    reconnectAttempt += 1
                     return
                 }
             }
@@ -185,13 +334,58 @@ final class HubStore {
         }
     }
 
+    /// Always tries again: after 2, 4, 8 … up to 30 seconds.
     private func scheduleReconnect(gen: Int) {
         reconnectAttempt += 1
         let delay = min(30.0, pow(2.0, Double(reconnectAttempt)))
         Task {
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            guard gen == self.generation else { return }
+            guard gen == self.generation, self.status != .connected, self.status != .connecting else { return }
             self.connect()
+        }
+    }
+
+    private func connectionProblem(_ error: Error, away: Bool, timedOut: Bool, wasConnected: Bool) -> String {
+        if network.known, !network.satisfied, let problem = network.problem { return problem }
+        let which = away ? "away address" : "home address"
+        if timedOut {
+            return "The hub didn't answer in time on the \(which). Trying again."
+        }
+        if wasConnected { return "Lost the connection to the hub. Reconnecting." }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorNotConnectedToInternet:
+                return "This device has no internet connection."
+            case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut,
+                 NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed:
+                return "Can't reach the hub on the \(which). Trying again."
+            case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateNotYetValid:
+                return "The \(which) gave a secure-connection error. Trying again."
+            default:
+                break
+            }
+        }
+        return Self.describe(error)
+    }
+
+    /// A short code for the details list, such as "Error -1004".
+    private static func code(_ error: Error) -> String {
+        if let hubError = error as? HubError { return hubError.localizedDescription }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain { return "Error \(nsError.code)" }
+        return "\(nsError.domain) \(nsError.code)"
+    }
+
+    private func record(away: Bool, result: String) {
+        let attempt = ConnectionAttempt(at: Date(), away: away,
+                                        seconds: Date().timeIntervalSince(attemptStarted),
+                                        network: network.known ? (network.satisfied ? (network.local ? "Wi-Fi" : "Cellular") : "None") : "",
+                                        result: result)
+        attempts = Array(([attempt] + attempts).prefix(10))
+        if let data = try? JSONEncoder().encode(attempts) {
+            UserDefaults.standard.set(data, forKey: Self.attemptsKey)
         }
     }
 
@@ -623,7 +817,7 @@ final class HubStore {
         var request = URLRequest(url: url)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = timeout
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw HubError.hub("The hub answered with code \(http.statusCode).")
         }
@@ -638,7 +832,7 @@ final class HubStore {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = timeout
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw HubError.hub("The hub answered with code \(http.statusCode).")
         }
@@ -684,6 +878,24 @@ final class HubStore {
         entities.values
             .filter { domains.contains($0.domain) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Cameras with the doorbell first (the one Jarvis shows by default),
+    /// then the rest by name.
+    var cameras: [HubEntity] {
+        let all = list("camera")
+        let isDoorbell = { (camera: HubEntity) in
+            camera.entityId.localizedCaseInsensitiveContains("doorbell") || camera.name.localizedCaseInsensitiveContains("doorbell")
+        }
+        let doorbells = all.filter(isDoorbell)
+        let front = doorbells.filter { $0.name.localizedCaseInsensitiveContains("front") || $0.entityId.localizedCaseInsensitiveContains("front") }
+        let first = front + doorbells.filter { !front.contains($0) }
+        return first + all.filter { !isDoorbell($0) }
+    }
+
+    /// The camera to show when none has been chosen: the (front) doorbell.
+    var doorbellCamera: HubEntity? {
+        cameras.first { $0.entityId.localizedCaseInsensitiveContains("doorbell") || $0.name.localizedCaseInsensitiveContains("doorbell") }
     }
 
     var hasLoaded: Bool { !entities.isEmpty }
@@ -740,7 +952,7 @@ final class HubStore {
             switch nsError.code {
             case NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorTimedOut,
                  NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet:
-                return "Can't reach the hub. It only answers on your home Wi-Fi for now, and the MacBook running it has to be awake."
+                return "Can't reach the hub."
             default:
                 break
             }
