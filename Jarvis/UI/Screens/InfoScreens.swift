@@ -308,7 +308,15 @@ struct FamilyScreen: View {
                 set: { camera = $0 }
             )) {
                 ForEach(Self.groups(located)) { group in
-                    Annotation("", coordinate: group.coordinate, anchor: .bottom) {
+                    // Someone alone is just their face on the spot; a bubble
+                    // only gathers two or more at one place (Brian, 2026-12-04).
+                    let alone = group.members.count == 1
+                    Annotation("", coordinate: group.coordinate, anchor: alone ? .center : .bottom) {
+                        if alone {
+                            FamilyPin(entity: group.members[0], isPet: pets.contains(group.members[0]), focused: focused == group.members[0].entityId)
+                                .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                .onTapGesture { focus(on: group.members[0], everyone: located) }
+                        } else {
                         PlaceBubble(
                             members: group.members,
                             pets: pets,
@@ -318,6 +326,7 @@ struct FamilyScreen: View {
                             focused: focused
                         )
                         .onTapGesture { focus(on: group.members[0], everyone: located) }
+                        }
                     }
                 }
             }
