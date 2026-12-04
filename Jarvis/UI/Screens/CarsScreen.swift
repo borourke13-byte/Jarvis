@@ -469,6 +469,9 @@ struct CarPanel: View {
     @State private var picture: PlatformImage?
     @State private var choosingPicture = false
     @State private var confirming: HubEntity?
+    /// "lock" or "unlock" while the car's 4-digit PIN is being asked for.
+    @State private var lockAction: String?
+    @State private var carCode = ""
 
     private func reading(_ suffixes: String...) -> String? {
         let siblings = [vehicle] + hub.siblings(of: vehicle)
@@ -566,15 +569,14 @@ struct CarPanel: View {
 
                 if let lock {
                     HStack(spacing: 12) {
-                        Button {
-                            Task { await hub.call("lock", "lock", entity: lock.entityId) }
-                        } label: { Label("Lock", systemImage: "lock.fill") }
-                        Button {
-                            Task { await hub.call("lock", "unlock", entity: lock.entityId) }
-                        } label: { Label("Unlock", systemImage: "lock.open.fill") }
+                        Button { press("lock", lock) } label: { Label("Lock", systemImage: "lock.fill") }
+                        Button { press("unlock", lock) } label: { Label("Unlock", systemImage: "lock.open.fill") }
                     }
                     .buttonStyle(.bordered)
                     .disabled(lock.isOffline)
+                    .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
+                        carCodeSheet(lock)
+                    }
                 }
                 if !commands.isEmpty {
                     HStack(spacing: 12) {
@@ -668,5 +670,61 @@ enum CarPictures {
     static func load(_ id: String) -> Data? {
         guard let folder else { return nil }
         return try? Data(contentsOf: folder.appendingPathComponent(id))
+    }
+}
+
+
+extension CarPanel {
+    /// The hub only takes a lock or unlock for this car with its 4-digit
+    /// Mercedes PIN when no PIN is saved in the hub's MercedesME settings
+    /// (the lock then reports a code_format). Jarvis asks for it each time
+    /// and never stores it.
+    fileprivate func needsCode(_ lock: HubEntity) -> Bool {
+        if let format = lock["code_format"]?.string, !format.isEmpty { return true }
+        return false
+    }
+
+    fileprivate func press(_ action: String, _ lock: HubEntity) {
+        if needsCode(lock) {
+            carCode = ""
+            lockAction = action
+        } else {
+            Task { await hub.call("lock", action, entity: lock.entityId) }
+        }
+    }
+
+    @ViewBuilder
+    fileprivate func carCodeSheet(_ lock: HubEntity) -> some View {
+        VStack(spacing: 22) {
+            Text(lockAction == "unlock" ? "Unlock the car" : "Lock the car")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Theme.text)
+            Text("Enter the car's 4-digit Mercedes PIN.")
+                .foregroundStyle(Theme.secondary)
+            HStack(spacing: 14) {
+                ForEach(0..<4, id: \.self) { index in
+                    Circle()
+                        .fill(index < carCode.count ? Theme.accent : Color.clear)
+                        .overlay(Circle().stroke(Theme.secondary, lineWidth: 1.5))
+                        .frame(width: 16, height: 16)
+                }
+            }
+            Keypad(pin: Binding(get: { carCode }, set: { carCode = String($0.prefix(4)) }))
+            HStack(spacing: 14) {
+                Button("Cancel") { lockAction = nil; carCode = "" }
+                    .buttonStyle(.bordered)
+                Button(lockAction == "unlock" ? "Unlock" : "Lock") {
+                    let action = lockAction ?? "lock"
+                    let code = carCode
+                    lockAction = nil
+                    carCode = ""
+                    Task { await hub.call("lock", action, entity: lock.entityId, data: ["code": .string(code)]) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(carCode.count != 4)
+            }
+        }
+        .padding(28)
+        .presentationBackground(Theme.ground)
     }
 }
