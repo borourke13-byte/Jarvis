@@ -165,7 +165,8 @@ struct GoogleHomeSection: View {
             case .connecting:
                 Button("Connecting…") {}.disabled(true)
             case .connected:
-                Button("Reconnect") { Task { await alarm.connect() } }
+                Button("Choose shared devices") { Task { await alarm.chooseDevices() } }
+                Button("Reconnect") { Task { await alarm.reconnect() } }
             case .needsReconnect:
                 Button("Reconnect Google Home") { Task { await alarm.reconnect() } }
             }
@@ -173,6 +174,28 @@ struct GoogleHomeSection: View {
             Text("Google Home")
         } footer: {
             Text("Lets Jarvis show whether the AT&T Connected Life alarm is armed. Google asks you to sign in and choose what to share; share the alarm system. Jarvis only reads its status. Arming and disarming stay in the AT&T app.")
+        }
+
+        if alarm.link == .connected {
+            Section {
+                if alarm.sharedDevices.isEmpty {
+                    Text("None").foregroundStyle(.secondary)
+                }
+                ForEach(alarm.sharedDevices) { device in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(device.name)
+                        Text(device.types.isEmpty ? "No recognised type" : device.types.joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(device.traits.isEmpty ? "No recognised traits" : device.traits.joined(separator: ", "))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .textSelection(.enabled)
+                }
+            } header: {
+                Text("Devices Google shares with Jarvis")
+            } footer: {
+                Text(alarm.foundBy.map { "Alarm found: \($0)." } ?? "If the alarm isn't listed, tap Choose shared devices above and include it.")
+            }
         }
     }
 }

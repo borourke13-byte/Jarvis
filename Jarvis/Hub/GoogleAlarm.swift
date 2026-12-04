@@ -37,6 +37,16 @@ final class GoogleAlarm {
     private(set) var lastUpdated: Date?
     private(set) var error: String?
 
+    struct SharedDevice: Identifiable {
+        let id = UUID()
+        let name: String
+        let types: [String]
+        let traits: [String]
+    }
+    /// What Google shared, for the Settings list. Diagnostics only.
+    private(set) var sharedDevices: [SharedDevice] = []
+    private(set) var foundBy: String?
+
     var isAvailable: Bool { link != .unavailable }
     /// True once an alarm has reported its state.
     var hasStatus: Bool { link == .connected && armState != nil }
@@ -160,38 +170,95 @@ final class GoogleAlarm {
         self.home = home
         link = .connected
         error = nil
+        subscription = nil
         do {
             // A cheap read that fails with permissionDenied if the grant is gone.
             _ = try await home.structures().list()
-            let devices = try await home.devices().list()
-            guard let device = devices.first(where: { $0.types.contains(GoogleSecuritySystemDeviceType.self) }) else {
+            let devices = try await home.devices(enableMultipartDevices: true).list()
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            await describe(devices)
+
+            // The alarm is a Security System device, but accept any device
+            // that carries the ArmDisarm trait under some other type.
+            if let device = devices.first(where: { $0.types.contains(GoogleSecuritySystemDeviceType.self) }) {
+                name = device.name
+                if let system = await device.types.get(GoogleSecuritySystemDeviceType.self) {
+                    apply(system.googleTraits.armDisarmTrait)
+                }
+                subscription = device.types.subscribe(GoogleSecuritySystemDeviceType.self)
+                    .map { $0.googleTraits.armDisarmTrait }
+                    .receive(on: DispatchQueue.main)
+                    .sink(receiveCompletion: { [weak self] in self?.finished($0) },
+                          receiveValue: { [weak self] trait in MainActor.assumeIsolated { self?.apply(trait) } })
+                foundBy = "Security System device \"\(device.name)\""
+            } else if let device = devices.first(where: { $0.traits.contains(Google.ArmDisarmTrait.self) }) {
+                name = device.name
+                apply(await device.traits.get(Google.ArmDisarmTrait.self))
+                subscription = device.traits.subscribe(Google.ArmDisarmTrait.self)
+                    .receive(on: DispatchQueue.main)
+                    .sink(receiveCompletion: { [weak self] in self?.finished($0) },
+                          receiveValue: { [weak self] trait in MainActor.assumeIsolated { self?.apply(trait) } })
+                foundBy = "ArmDisarm trait on \"\(device.name)\""
+            } else {
                 clearStatus()
-                error = "Connected, but Google Home has no alarm system shared with Jarvis"
-                return
+                foundBy = nil
+                error = devices.isEmpty
+                    ? "Connected, but Google shared no devices with Jarvis. Tap Choose shared devices."
+                    : "Connected, but none of the \(devices.count) devices Google shared is the alarm. Tap Choose shared devices and include it."
             }
-            name = device.name
-            if let system = await device.types.get(GoogleSecuritySystemDeviceType.self) {
-                apply(system)
-            }
-            subscription = device.types.subscribe(GoogleSecuritySystemDeviceType.self)
-                .receive(on: DispatchQueue.main)
-                .sink(
-                    receiveCompletion: { [weak self] completion in
-                        if case .failure(let failure) = completion {
-                            MainActor.assumeIsolated { self?.handle(failure) }
-                        }
-                    },
-                    receiveValue: { [weak self] system in
-                        MainActor.assumeIsolated { self?.apply(system) }
-                    }
-                )
+            writeReport()
         } catch {
             handle(error)
         }
     }
 
-    private func apply(_ system: GoogleSecuritySystemDeviceType) {
-        guard let attributes = system.googleTraits.armDisarmTrait?.attributes else { return }
+    private nonisolated func finished(_ completion: Subscribers.Completion<HomeError>) {
+        if case .failure(let failure) = completion {
+            Task { @MainActor in self.handle(failure) }
+        }
+    }
+
+    /// Opens Google's sheet for changing which homes and devices Jarvis can see.
+    func chooseDevices() async {
+        guard let home else { await connect(); return }
+        await home.permissions.presentPermissionsUpdate()
+        await use(home)
+    }
+
+    /// Records each shared device's name, types and traits (no IDs, places or
+    /// account details) for Settings and for google-devices.txt.
+    private func describe(_ devices: [HomeDevice]) async {
+        var list: [SharedDevice] = []
+        for device in devices {
+            let types = GoogleHomeCatalog.deviceTypes
+                .filter { device.types.contains($0) }
+                .map { String(describing: $0) }
+            let traits = GoogleHomeCatalog.traits
+                .filter { device.traits.contains($0) }
+                .map { String(describing: $0) }
+            list.append(SharedDevice(name: device.name, types: types, traits: traits))
+        }
+        sharedDevices = list
+    }
+
+    private func writeReport() {
+        var lines = ["Jarvis · devices Google Home shares with Jarvis", "Checked \(Date().formatted())", ""]
+        lines.append("Alarm: " + (foundBy ?? "not found"))
+        if let armState { lines.append("State: \(stateText) (\(armState))") }
+        lines.append("")
+        for device in sharedDevices {
+            lines.append("• \(device.name)")
+            lines.append("  types: " + (device.types.isEmpty ? "(none recognised)" : device.types.joined(separator: ", ")))
+            lines.append("  traits: " + (device.traits.isEmpty ? "(none recognised)" : device.traits.joined(separator: ", ")))
+        }
+        if sharedDevices.isEmpty { lines.append("(no devices)") }
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("google-devices.txt"), atomically: true, encoding: .utf8)
+    }
+
+    private func apply(_ trait: Google.ArmDisarmTrait?) {
+        guard let attributes = trait?.attributes else { return }
         isArmed = attributes.isArmed
         switch attributes.armState {
         case .armed?: armState = .armed
@@ -234,6 +301,7 @@ final class GoogleAlarm {
 
     private init() {}
     func start() async {}
+    func chooseDevices() async {}
     func connect() async {}
     func reconnect() async {}
 
