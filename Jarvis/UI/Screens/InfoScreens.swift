@@ -248,13 +248,38 @@ struct CalendarScreen: View {
 
 struct FamilyScreen: View {
     @Environment(HubStore.self) private var hub
+    /// The map's view: everyone at first, or one person after their name is tapped.
+    @State private var camera: MapCameraPosition?
+    /// Who the map is zoomed in on, if anyone.
+    @State private var focused: String?
+
+    private static func coordinate(_ entity: HubEntity) -> CLLocationCoordinate2D? {
+        guard let lat = entity["latitude"]?.double, let lon = entity["longitude"]?.double else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    /// Tapping a name zooms the map to that person; tapping it again shows everyone.
+    private func focus(on entity: HubEntity, everyone located: [HubEntity]) {
+        withAnimation(.easeInOut(duration: 0.6)) {
+            if focused == entity.entityId || Self.coordinate(entity) == nil {
+                focused = nil
+                camera = .region(FamilyList.mapRegion(located))
+            } else if let spot = Self.coordinate(entity) {
+                focused = entity.entityId
+                camera = .region(MKCoordinateRegion(center: spot, latitudinalMeters: 800, longitudinalMeters: 800))
+            }
+        }
+    }
 
     var body: some View {
         let people = FamilyList.people(hub)
         let pets = FamilyList.pets(hub)
         let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
         if !located.isEmpty {
-            Map(initialPosition: .region(FamilyList.mapRegion(located))) {
+            Map(position: Binding(
+                get: { camera ?? .region(FamilyList.mapRegion(located)) },
+                set: { camera = $0 }
+            )) {
                 ForEach(located) { entity in
                     let isPet = pets.contains(entity)
                     Annotation(isPet ? FamilyList.petName(entity) : FamilyList.personName(entity), coordinate: CLLocationCoordinate2D(
@@ -277,12 +302,30 @@ struct FamilyScreen: View {
             }
             .frame(height: 360)
             .clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+            .overlay(alignment: .topTrailing) {
+                if focused != nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.6)) {
+                            focused = nil
+                            camera = .region(FamilyList.mapRegion(located))
+                        }
+                    } label: {
+                        Label("Show everyone", systemImage: "person.3.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(10)
+                }
+            }
         }
         if people.isEmpty && pets.isEmpty {
             WaitingNote(empty: "No family members found in the hub.")
         }
         ForEach(people) { person in
-            Panel {
+            Button { focus(on: person, everyone: located) } label: { Panel {
                 HStack {
                     Circle()
                         .fill(FamilyList.isHome(person) ? Theme.good : Theme.secondary.opacity(0.5))
@@ -295,8 +338,18 @@ struct FamilyScreen: View {
                             Text("since \(changed.relativeText)").font(.caption).foregroundStyle(Theme.secondary)
                         }
                     }
+                    if Self.coordinate(person) != nil {
+                        Image(systemName: focused == person.entityId ? "scope" : "location")
+                            .foregroundStyle(focused == person.entityId ? Theme.accent : Theme.secondary)
+                    }
                 }
+                .contentShape(Rectangle())
             }
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+                    .stroke(Theme.accent, lineWidth: focused == person.entityId ? 2 : 0)
+            ) }
+            .buttonStyle(.plain)
         }
         if pets.isEmpty {
             NotConnectedNote(
@@ -306,6 +359,13 @@ struct FamilyScreen: View {
         } else {
             ForEach(pets) { pet in
                 PetPanel(pet: pet)
+                    .contentShape(Rectangle())
+                    .onTapGesture { focus(on: pet, everyone: located) }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+                            .stroke(Theme.accent, lineWidth: focused == pet.entityId ? 2 : 0)
+                            .allowsHitTesting(false)
+                    )
             }
         }
         Text("Anyone you follow only in Find My's People tab can't be shown yet.")
