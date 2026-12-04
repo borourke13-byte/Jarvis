@@ -518,7 +518,7 @@ struct GoogleSensorsTile: View {
             }
             if size.isExpanded {
                 Spacer(minLength: 0)
-                Text("Alarm status not shared by Google")
+                Text("Doors and windows via Google Home")
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
