@@ -170,6 +170,8 @@ final class GoogleAlarm {
     private var subscription: AnyCancellable?
     private var sensorSubscriptions: [AnyCancellable] = []
     private var started = false
+    private var lastDeviceQuery: Date?
+    private var knownDeviceIDs: Set<String> = []
 
     private init() {
         Home.configure {
@@ -230,6 +232,8 @@ final class GoogleAlarm {
             await checkGrants(structures)
             let devices = try await home.devices(enableMultipartDevices: true).list()
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            lastDeviceQuery = Date()
+            knownDeviceIDs = Set(devices.map(\.id))
             await describe(devices)
             watchSensors(devices)
 
@@ -369,6 +373,20 @@ final class GoogleAlarm {
         }
     }
 
+    /// Called when the app comes back to the foreground: asks Google for the
+    /// device list again (at most once a minute) and, only if devices were
+    /// added or removed, rebuilds the list. Existing subscriptions are left
+    /// alone otherwise. Read only.
+    func refreshIfStale() async {
+        guard let home, link == .connected, !askingConsent else { return }
+        if let last = lastDeviceQuery, Date().timeIntervalSince(last) < 60 { return }
+        lastDeviceQuery = Date()
+        guard let devices = try? await home.devices(enableMultipartDevices: true).list() else { return }
+        if Set(devices.map(\.id)) != knownDeviceIDs {
+            await use(home)
+        }
+    }
+
     /// Opens Google's sheet for changing which homes and devices Jarvis can see.
     func chooseDevices() async {
         guard let home else { await connect(); return }
@@ -460,6 +478,7 @@ final class GoogleAlarm {
     private init() {}
     func start() async {}
     func chooseDevices() async {}
+    func refreshIfStale() async {}
     func allowMonitoredAlarm() async {}
     var askingConsent: Bool { false }
     func connect() async {}

@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct JarvisApp: App {
     @State private var hub = HubStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -12,6 +13,10 @@ struct JarvisApp: App {
                 .tint(Theme.accent)
                 #if os(iOS)
                 .task { await GoogleAlarm.shared.start() }
+                .onChange(of: scenePhase) { _, phase in
+                    // Pick up devices added in Google Home without a force-quit.
+                    if phase == .active { Task { await GoogleAlarm.shared.refreshIfStale() } }
+                }
                 #endif
         }
         #if os(macOS)
