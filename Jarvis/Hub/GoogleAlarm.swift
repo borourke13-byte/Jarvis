@@ -74,6 +74,17 @@ final class GoogleAlarm {
         }
     }
 
+    /// What the Security tile says before there is a status to show.
+    var tileHint: String {
+        switch link {
+        case .unavailable: return "Alarm not connected yet"
+        case .notConnected: return "Connect Google Home in Settings to see the alarm"
+        case .connecting: return "Connecting to Google Home…"
+        case .needsReconnect: return "Reconnect Google Home in Settings"
+        case .connected: return error ?? "Looking for the alarm in Google Home…"
+        }
+    }
+
     /// What Settings shows under the button.
     var statusText: String {
         switch link {

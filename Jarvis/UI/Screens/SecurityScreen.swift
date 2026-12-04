@@ -9,6 +9,11 @@ struct SecurityScreen: View {
         let google = GoogleAlarm.shared
         if google.isAvailable && (google.hasStatus || google.link == .needsReconnect) {
             GoogleAlarmPanel()
+        } else if alarms.isEmpty, google.isAvailable {
+            NotConnectedNote(
+                title: google.tileHint,
+                detail: "Settings → Google Home → Connect Google Home. Sign in with the Google account that has the AT&T alarm, and share the alarm system. Jarvis only shows its status; arming and disarming stay in the AT&T app."
+            )
         } else if alarms.isEmpty {
             NotConnectedNote(
                 title: "The AT&T Connected Life alarm isn't connected yet",

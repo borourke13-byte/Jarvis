@@ -424,6 +424,8 @@ struct SecurityTile: View {
             }
         } else if google.link == .needsReconnect {
             QuietTile(text: "Reconnect Google Home in Settings")
+        } else if google.isAvailable, hub.list("alarm_control_panel").isEmpty {
+            QuietTile(text: google.tileHint)
         } else if let alarm = hub.list("alarm_control_panel").first {
             HStack(spacing: size.isExpanded ? 14 : 8) {
                 Image(systemName: alarm.state.hasPrefix("armed") ? "lock.shield.fill" : "shield")
