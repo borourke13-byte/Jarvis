@@ -199,6 +199,8 @@ final class GoogleAlarm {
     /// IDs) in Application Support/google-log.txt, to see why sensors are missing.
     private var events: [String] = []
     private func log(_ event: String) {
+        // A retry that keeps finding the same thing is logged once, not every minute.
+        if event.hasPrefix("Retry:"), events.last?.hasSuffix("  " + event) == true { return }
         events.append("\(Date().formatted(date: .omitted, time: .standard))  \(event)")
         events = Array(events.suffix(40))
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
@@ -399,7 +401,11 @@ final class GoogleAlarm {
         refreshing = true
         defer { refreshing = false }
         guard let home else {
-            guard started, let restored = await Home.restoreSession() else { return }
+            guard started else { return }
+            guard let restored = await Home.restoreSession() else {
+                log("Retry: no Google session restored")
+                return
+            }
             log("Retry: Google session restored")
             await use(restored)
             return
@@ -416,6 +422,8 @@ final class GoogleAlarm {
         if Set(devices.map(\.id)) != knownDeviceIDs || sensors.isEmpty {
             log("Retry: reloading devices")
             await use(home)
+        } else {
+            log("Retry: no change (\(devices.count) devices, \(sensors.count) sensors)")
         }
     }
     private var refreshing = false

@@ -532,6 +532,10 @@ struct SecuritySummaryTile: View {
                 if !google.isAvailable {
                     // Mac: the Google Home sensors are read on iPhone and iPad only.
                     Text("Sensors on iPhone").foregroundStyle(Theme.secondary)
+                } else if google.sensors.isEmpty && google.link == .notConnected {
+                    Text("Google Home signed out · Connect in Settings").foregroundStyle(Self.openOrange)
+                } else if google.sensors.isEmpty && google.link == .needsReconnect {
+                    Text("Reconnect Google Home in Settings").foregroundStyle(Self.openOrange)
                 } else if let open = openSummary {
                     Text(open).foregroundStyle(Self.openOrange)
                 } else if google.sensors.isEmpty {
