@@ -1,6 +1,7 @@
 import SwiftUI
 #if os(iOS) && canImport(GoogleHomeSDK)
 import Combine
+import OSLog
 import GoogleHomeSDK
 import GoogleHomeTypes
 #endif
@@ -186,13 +187,57 @@ final class GoogleAlarm {
     func start() async {
         guard !started else { return }
         started = true
+        let asked = Date()
         if let home = await Home.restoreSession() {
             log("Launch: Google session restored")
             await use(home)
         } else {
             log("Launch: no Google session restored")
             link = .notConnected
+            await logWhyRestoreFailed(since: asked)
         }
+    }
+
+    /// Google's restoreSession() gives no reason when it finds nothing, so
+    /// after a failed restore this copies the Google Home SDK's own log lines
+    /// from this run of Jarvis (the last minute) into google-log.txt. Lines
+    /// that could hold a token or a long code are left out, and each is cut
+    /// short. Reads only Jarvis's own log through Apple's OSLogStore.
+    private var restoreExplained = false
+    private func logWhyRestoreFailed(since asked: Date) async {
+        restoreExplained = true
+        let lines = await Task.detached(priority: .utility) { Self.sdkLogLines(since: asked.addingTimeInterval(-60)) }.value
+        if lines.isEmpty {
+            log("  (no Google SDK log lines)")
+        } else {
+            for line in lines { log("  SDK: " + line) }
+        }
+    }
+
+    nonisolated private static func sdkLogLines(since start: Date) -> [String] {
+        guard let store = try? OSLogStore(scope: .currentProcessIdentifier),
+              let entries = try? store.getEntries(at: store.position(date: start)) else { return [] }
+        let secret = try? Regex("[A-Za-z0-9_\\-\\.=/+]{32,}")
+        var lines: [String] = []
+        for entry in entries {
+            guard let log = entry as? OSLogEntryLog else { continue }
+            let fromGoogle = log.sender.localizedCaseInsensitiveContains("GoogleHome")
+                || log.subsystem.localizedCaseInsensitiveContains("google")
+            guard fromGoogle else { continue }
+            let text = log.composedMessage
+            let lowered = text.lowercased()
+            if ["token", "bearer", "authorization", "password", "secret", "cookie", "assertion"].contains(where: lowered.contains) { continue }
+            if let secret, text.contains(secret) { continue }
+            let level: String
+            switch log.level {
+            case .error: level = "error"
+            case .fault: level = "fault"
+            case .notice: level = "notice"
+            default: level = "info"
+            }
+            lines.append("\(level) \(log.category.isEmpty ? log.sender : log.category): \(text.prefix(200))")
+        }
+        return Array(lines.suffix(15))
     }
 
     /// The last 40 Google Home events (state changes and errors, no names or
@@ -402,10 +447,16 @@ final class GoogleAlarm {
         defer { refreshing = false }
         guard let home else {
             guard started else { return }
+            let asked = Date()
             guard let restored = await Home.restoreSession() else {
-                log("Retry: no Google session restored")
+                // Explained once per run of failures, not every minute.
+                if !restoreExplained {
+                    log("Retry: no Google session restored")
+                    await logWhyRestoreFailed(since: asked)
+                }
                 return
             }
+            restoreExplained = false
             log("Retry: Google session restored")
             await use(restored)
             return
