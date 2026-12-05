@@ -38,7 +38,9 @@ struct BoardTile: View {
             }
             tileContent
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-                .clipped()
+                // The Security tile's lock glows past its edge; the tile's own
+                // rounded clip below still keeps it inside the tile.
+                .clipped(if: area != .security)
         }
         .padding(18)
         // Exactly the space the board gives it: content that doesn't fit is
@@ -50,6 +52,9 @@ struct BoardTile: View {
                 Theme.tile
                 if area == .weather, let weather = hub.list("weather").first {
                     WeatherBackdrop(condition: weather.state)
+                }
+                if area == .security {
+                    SecurityWash()
                 }
                 // A soft light in the tile's corner while it's active.
                 if let glow {
@@ -464,6 +469,9 @@ struct SecuritySummaryTile: View {
     /// The alarm word and its colour: from the hub's "Alarm armed" switch,
     /// else Google Home, else nothing.
     private var status: (text: String, color: Color)? {
+        if google.hasStatus, google.armState == .alarm || google.armState == .preAlarm {
+            return (google.stateText, Theme.alert)
+        }
         if let mirror = hub.alarmMirror, !mirror.isOffline {
             return mirror.state == "on" ? ("Armed", Self.closedGreen) : ("Disarmed", Self.disarmedBlue)
         }
@@ -475,6 +483,15 @@ struct SecuritySummaryTile: View {
             }
         }
         return nil
+    }
+
+    /// The status colour on its own, for the tile's background wash.
+    @MainActor static func statusColor(hub: HubStore) -> Color {
+        let google = GoogleAlarm.shared
+        if google.hasStatus, google.armState == .alarm || google.armState == .preAlarm { return Theme.alert }
+        if let mirror = hub.alarmMirror, !mirror.isOffline { return mirror.state == "on" ? closedGreen : disarmedBlue }
+        if google.hasStatus { return google.armState == .disarmed ? disarmedBlue : (google.armState == .armed ? closedGreen : google.stateColor) }
+        return Theme.secondary
     }
 
     /// "Patio Door open · Motion in Basement", or nil when all is quiet.
@@ -500,97 +517,179 @@ struct SecuritySummaryTile: View {
 
     var body: some View {
         let color = status?.color ?? Theme.secondary
-        let sensors = google.isAvailable ? google.sensors : []
+        let k = size.scale
         GeometryReader { geo in
-            let wide = geo.size.width >= 250
-            if wide {
-                HStack(spacing: 14 * size.scale) {
-                    ShieldBadge(color: color, sensors: sensors, side: min(110 * size.scale, geo.size.height))
-                    words(color: color, centered: false)
+            // A 1x1 tile on iPhone is about 120 points across; there the
+            // lock and the word shrink so the bars still fit underneath.
+            let compact = geo.size.width < 250
+            let side = compact ? min(46 * k, geo.size.height * 0.42) : min(64 * k, geo.size.height * 0.5)
+            VStack(alignment: .leading, spacing: (compact ? 8 : 12) * k) {
+                HStack(alignment: .center, spacing: (compact ? 10 : 14) * k) {
+                    LockBadge(color: color, side: side)
+                    VStack(alignment: .leading, spacing: 2 * k) {
+                        Text(status?.text ?? "Alarm")
+                            .font(.system(size: (compact ? 22 : 30) * k, weight: .bold))
+                            .foregroundStyle(color)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                        summary
+                            .font(.system(size: (compact ? 11 : 12) * k, weight: .medium))
+                            .lineLimit(compact ? 3 : 2)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .layoutPriority(1)
                     Spacer(minLength: 0)
                 }
-                .frame(maxHeight: .infinity)
-            } else {
-                VStack(spacing: 2 * size.scale) {
-                    ShieldBadge(color: color, sensors: sensors,
-                                side: min(110 * size.scale, geo.size.width * 0.7, geo.size.height * 0.5))
-                    words(color: color, centered: true)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Spacer(minLength: 0)
+                bottomRow
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
     }
 
-    private func words(color: Color, centered: Bool) -> some View {
-        VStack(alignment: centered ? .center : .leading, spacing: 3) {
-            Text(status?.text ?? "Alarm")
-                .font(.system(size: (centered ? 22 : 26) * size.scale, weight: .bold))
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            Group {
-                if !google.isAvailable {
-                    // Mac: the Google Home sensors are read on iPhone and iPad only.
-                    Text("Sensors on iPhone").foregroundStyle(Theme.secondary)
-                } else if google.sensors.isEmpty && google.link == .notConnected {
-                    Text("Google Home signed out · Connect in Settings").foregroundStyle(Self.openOrange)
-                } else if google.sensors.isEmpty && google.link == .needsReconnect {
-                    Text("Reconnect Google Home in Settings").foregroundStyle(Self.openOrange)
-                } else if let open = openSummary {
-                    Text(open).foregroundStyle(Self.openOrange)
-                } else if google.sensors.isEmpty {
-                    Text("No sensors shared yet").foregroundStyle(Theme.secondary)
-                } else {
-                    Text("All doors and windows closed").foregroundStyle(Theme.secondary)
-                }
-            }
+    /// Grey when all is quiet, orange naming what's open or moving.
+    @ViewBuilder private var summary: some View {
+        if !google.isAvailable {
+            EmptyView()
+        } else if let open = openSummary {
+            Text(open).foregroundStyle(Self.openOrange)
+        } else if !google.sensors.isEmpty {
+            Text("All doors and windows closed").foregroundStyle(Theme.secondary)
+        }
+    }
+
+    /// The sensor bars, or a line saying why there are none.
+    @ViewBuilder private var bottomRow: some View {
+        if !google.isAvailable {
+            note("Sensors on iPhone", color: Theme.secondary)
+        } else if google.sensors.isEmpty && google.link == .notConnected {
+            note("Google Home signed out · Connect in Settings", color: Self.openOrange)
+        } else if google.sensors.isEmpty && google.link == .needsReconnect {
+            note("Reconnect Google Home in Settings", color: Self.openOrange)
+        } else if google.sensors.isEmpty {
+            note("No sensors shared yet", color: Theme.secondary)
+        } else {
+            SensorBars(sensors: google.sensors, scale: size.scale)
+        }
+    }
+
+    private func note(_ text: String, color: Color) -> some View {
+        Text(text)
             .font(.system(size: 12 * size.scale, weight: .medium))
-            .multilineTextAlignment(centered ? .center : .leading)
+            .foregroundStyle(color)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
-        }
     }
 }
 
-/// The shield with its glow, a ring pulsing outward, and the sensor dots.
-private struct ShieldBadge: View {
+/// A soft blurred circle of the alarm's colour behind the Security tile's
+/// top-left corner, under the lock.
+private struct SecurityWash: View {
+    @Environment(HubStore.self) private var hub
+    var body: some View {
+        GeometryReader { _ in
+            Circle()
+                .fill(SecuritySummaryTile.statusColor(hub: hub))
+                .frame(width: 180, height: 180)
+                .blur(radius: 45)
+                .opacity(0.25)
+                .offset(x: -40, y: 0)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private extension View {
+    @ViewBuilder func clipped(if condition: Bool) -> some View {
+        if condition { clipped() } else { self }
+    }
+}
+
+/// Option D's lock: a rounded square with a faint fill, an inset outline and
+/// a glow in the status colour, slowly breathing.
+private struct LockBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let color: Color
-    let sensors: [GoogleAlarm.Sensor]
     let side: CGFloat
-    @State private var pulse = false
+    @State private var bright = false
 
     var body: some View {
-        let k = side / 110
+        let k = side / 64
         ZStack {
-            RadialGradient(colors: [color.opacity(0.32), color.opacity(0)], center: .center,
-                           startRadius: 0, endRadius: side * 0.5)
-            if !reduceMotion {
-                Circle()
-                    .stroke(color, lineWidth: 1.5)
-                    .frame(width: side * 0.5, height: side * 0.5)
-                    .scaleEffect(pulse ? 1.8 : 0.6)
-                    .opacity(pulse ? 0 : 0.7)
-                    .animation(.easeOut(duration: 2.4).repeatForever(autoreverses: false), value: pulse)
-            }
-            Image(systemName: "checkmark.shield")
-                .font(.system(size: 42 * k, weight: .light))
+            RoundedRectangle(cornerRadius: 20 * k, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+            RoundedRectangle(cornerRadius: 20 * k, style: .continuous)
+                .strokeBorder(color.opacity(0.9), lineWidth: 1)
+            Image(systemName: "lock.fill")
+                .font(.system(size: 32 * k, weight: .regular))
                 .foregroundStyle(color)
-                .shadow(color: color.opacity(0.8), radius: 8 * k)
-            ForEach(Array(sensors.enumerated()), id: \.element.id) { index, sensor in
-                let angle = -Double.pi / 2 + Double(index) * 2 * Double.pi / Double(max(sensors.count, 1))
-                let dot: Color = sensor.active == true ? SecuritySummaryTile.openOrange
-                    : (sensor.active == false ? SecuritySummaryTile.closedGreen : Theme.secondary)
-                Circle()
-                    .fill(dot)
-                    .frame(width: 6 * k, height: 6 * k)
-                    .shadow(color: dot.opacity(0.9), radius: 3 * k)
-                    .offset(x: cos(angle) * 42 * k, y: sin(angle) * 42 * k)
-            }
         }
         .frame(width: side, height: side)
-        .onAppear { pulse = true }
+        .shadow(color: color.opacity(0.55), radius: 24 * k)
+        .opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 3).repeatForever(autoreverses: true), value: bright)
+        .onAppear { bright = true }
         .accessibilityHidden(true)
+    }
+}
+
+/// Three groups of small bars, one bar per sensor, each group as wide as its
+/// share of the sensors: doors, windows, motion.
+private struct SensorBars: View {
+    let sensors: [GoogleAlarm.Sensor]
+    let scale: CGFloat
+
+    private var groups: [(name: String, icon: String, items: [GoogleAlarm.Sensor])] {
+        [("Doors", "door.left.hand.closed", sensors.filter { $0.kind == .door }),
+         ("Windows", "window.vertical.closed", sensors.filter { $0.kind == .window }),
+         ("Motion", "figure.walk", sensors.filter { $0.kind == .motion })]
+            .filter { !$0.items.isEmpty }
+    }
+
+    var body: some View {
+        let groups = groups
+        let total = max(groups.reduce(0) { $0 + $1.items.count }, 1)
+        GeometryReader { geo in
+            let gap = 10 * scale
+            let usable = geo.size.width - gap * CGFloat(max(groups.count - 1, 0))
+            // Every group gets room for its caption; the rest is shared out
+            // by how many sensors each has.
+            let floor = min(34 * scale, usable / CGFloat(max(groups.count, 1)))
+            let spare = max(usable - floor * CGFloat(groups.count), 0)
+            let showIcons = geo.size.width >= 250
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(groups, id: \.name) { group in
+                    VStack(alignment: .leading, spacing: 5 * scale) {
+                        HStack(spacing: 3 * scale) {
+                            ForEach(group.items) { sensor in
+                                let color = sensor.active == true ? SecuritySummaryTile.openOrange
+                                    : (sensor.active == false ? SecuritySummaryTile.closedGreen : Theme.secondary)
+                                RoundedRectangle(cornerRadius: 4 * scale, style: .continuous)
+                                    .fill(color)
+                                    .frame(height: 14 * scale)
+                                    .frame(maxWidth: .infinity)
+                                    .shadow(color: color.opacity(sensor.active == true ? 0.6 : 0.35), radius: 4 * scale)
+                            }
+                        }
+                        HStack(spacing: 3 * scale) {
+                            if showIcons { Image(systemName: group.icon) }
+                            Text(group.name)
+                        }
+                        .font(.system(size: 10 * scale, weight: .medium))
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    }
+                    .frame(width: floor + spare * CGFloat(group.items.count) / CGFloat(total), alignment: .leading)
+                }
+            }
+        }
+        .frame(height: (14 + 5 + 14) * scale)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(groups.map { g in
+            let open = g.items.filter { $0.active == true }.count
+            return "\(g.name): \(open == 0 ? "all clear" : "\(open) open")"
+        }.joined(separator: ", "))
     }
 }
 
