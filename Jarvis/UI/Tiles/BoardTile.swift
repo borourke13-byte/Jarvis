@@ -1605,6 +1605,18 @@ enum FamilyList {
     /// The person's name, not the phone's: "Brian's iPhone 17 Pro" and
     /// "iPhone (Gillian)" both read as the person's first name.
     static func personName(_ entity: HubEntity) -> String {
+        renamed(rawPersonName(entity))
+    }
+
+    /// Names Brian asked to show differently (2026-12-11: the phone that
+    /// reads as "COU" is his work phone).
+    private static let renames: [String: String] = ["COU": "Brian's Work Phone"]
+
+    private static func renamed(_ name: String) -> String {
+        renames.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value ?? name
+    }
+
+    private static func rawPersonName(_ entity: HubEntity) -> String {
         for text in [entity.name, entity["device_name"]?.string ?? ""] {
             if let owner = ownerName(in: text) { return owner }
         }
