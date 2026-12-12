@@ -13,6 +13,8 @@ struct WeatherNow: View {
                 .font(.system(size: 56))
             VStack(alignment: .leading, spacing: 4) {
                 Text(formatTemperature(weather["temperature"]?.double))
+                    .lineLimit(1)
+                    .fixedSize() // keep the degree sign on the number's line
                     .font(.system(size: 54, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.text)
                 Text(WeatherText.condition(weather.state))
@@ -94,9 +96,13 @@ struct WeatherScreen: View {
                                         .font(.system(size: 30))
                                         .frame(height: 36)
                                     Text(formatTemperature(day.high))
+                                        .lineLimit(1)
+                                        .fixedSize() // keep the degree sign on the number's line
                                         .font(.title3.weight(.semibold))
                                         .foregroundStyle(Theme.text)
                                     Text(formatTemperature(day.low))
+                                        .lineLimit(1)
+                                        .fixedSize() // keep the degree sign on the number's line
                                         .font(.subheadline)
                                         .foregroundStyle(Theme.secondary)
                                     rain(day)
@@ -121,8 +127,12 @@ struct WeatherScreen: View {
                                     rain(day)
                                     Spacer(minLength: 4)
                                     Text(formatTemperature(day.low))
+                                        .lineLimit(1)
+                                        .fixedSize() // keep the degree sign on the number's line
                                         .foregroundStyle(Theme.secondary)
                                     Text(formatTemperature(day.high))
+                                        .lineLimit(1)
+                                        .fixedSize() // keep the degree sign on the number's line
                                         .font(.body.weight(.semibold))
                                         .foregroundStyle(Theme.text)
                                 }
