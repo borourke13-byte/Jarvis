@@ -1607,6 +1607,8 @@ enum FamilyList {
         let phones = hub.list(platform: "icloud", domain: "device_tracker")
             .filter { $0.name.localizedCaseInsensitiveContains("iphone")
                 || ($0["device_name"]?.string ?? "").localizedCaseInsensitiveContains("iphone") }
+            // Brian's work phone (the hub's "COU-iPhone"), left out at his request 2026-12-11.
+            .filter { rawPersonName($0).caseInsensitiveCompare("COU") != .orderedSame }
         if !phones.isEmpty { return phones.sorted { personName($0) < personName($1) } }
         return hub.list("person")
     }
