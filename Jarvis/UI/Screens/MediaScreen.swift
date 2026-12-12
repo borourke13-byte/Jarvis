@@ -35,7 +35,7 @@ struct PlayerPanel: View {
                         .foregroundStyle(isOn ? Theme.accent : Theme.secondary)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entity.name).font(.headline).foregroundStyle(Theme.text)
+                        Text(MediaText.name(entity, hub)).font(.headline).foregroundStyle(Theme.text)
                         Text(isOn ? MediaText.nowPlaying(entity) : (entity.isOffline ? "Off or unreachable" : "Off"))
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
@@ -75,7 +75,7 @@ struct PlayerPanel: View {
                                     Task { await hub.call("media_player", "volume_set", entity: entity.entityId, data: ["volume_level": .double(volume)]) }
                                 }
                             })
-                            .accessibilityLabel("\(entity.name) volume")
+                            .accessibilityLabel("\(MediaText.name(entity, hub)) volume")
                             Image(systemName: "speaker.wave.3.fill").foregroundStyle(Theme.secondary)
                         }
                     }

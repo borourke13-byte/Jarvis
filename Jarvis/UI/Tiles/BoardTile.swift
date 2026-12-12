@@ -1112,11 +1112,11 @@ struct SpeakerControls: View {
             HStack(alignment: .bottom, spacing: 10) {
             if playing { EqualizerBars(playing: true) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(entity["media_title"]?.string ?? (entity.isOffline ? "Unreachable" : entity.name))
+                Text(entity["media_title"]?.string ?? (entity.isOffline ? "Unreachable" : MediaText.name(entity, hub)))
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                Text(entity["media_artist"]?.string ?? (playing ? "" : (entity.state == "paused" ? "Paused" : entity.name)))
+                Text(entity["media_artist"]?.string ?? (playing ? "" : (entity.state == "paused" ? "Paused" : MediaText.name(entity, hub))))
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
@@ -1165,7 +1165,7 @@ struct TVSwitch: View {
             Task { await hub.call("media_player", isOn ? "turn_off" : "turn_on", entity: entity.entityId) }
         } label: {
             HStack {
-                Text(entity.name)
+                Text(MediaText.name(entity, hub))
                     .font(.caption)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
@@ -1180,7 +1180,7 @@ struct TVSwitch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(entity.name), \(isOn ? "on" : "off")")
+        .accessibilityLabel("\(MediaText.name(entity, hub)), \(isOn ? "on" : "off")")
         .accessibilityHint(isOn ? "Turns it off" : "Turns it on")
     }
 }
@@ -1230,6 +1230,14 @@ enum MediaText {
         return groups.values
             .compactMap { $0.max { rank($0) < rank($1) } }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// The name shown for a TV or speaker. Brian asked (2026-12-11) for the
+    /// Sonos, which the hub calls "Living Room", to read "Sonos".
+    @MainActor
+    static func name(_ entity: HubEntity, _ hub: HubStore) -> String {
+        if hub.platforms[entity.entityId] == "sonos" || entity.entityId.contains("sonos") { return "Sonos" }
+        return entity.name
     }
 
     @MainActor
