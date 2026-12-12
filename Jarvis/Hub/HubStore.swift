@@ -880,22 +880,36 @@ final class HubStore {
         }
     }
 
+    /// The weather Jarvis shows: the National Weather Service connector when
+    /// the hub has it (Brian's pick), otherwise any weather entity.
+    var weatherEntity: HubEntity? {
+        list(platform: "nws", domain: "weather").first ?? list("weather").first
+    }
+
+    /// True when the weather comes from the National Weather Service.
+    var weatherIsNWS: Bool {
+        guard let weather = weatherEntity else { return false }
+        return platforms[weather.entityId] == "nws"
+    }
+
     func refreshForecast() async {
-        guard let weather = list("weather").first else {
+        guard let weather = weatherEntity else {
             forecast = []
             return
         }
+        // NWS offers only "hourly" and "twice_daily" (day and night periods).
+        let nws = platforms[weather.entityId] == "nws"
         do {
             let result = try await request([
                 "type": "call_service",
                 "domain": "weather",
                 "service": "get_forecasts",
                 "target": ["entity_id": .string(weather.entityId)],
-                "service_data": ["type": "daily"],
+                "service_data": ["type": .string(nws ? "twice_daily" : "daily")],
                 "return_response": true,
             ])
             let items = result["response"]?[weather.entityId]?["forecast"]?.array ?? []
-            forecast = items.compactMap { item in
+            forecast = nws ? Self.pairPeriods(items) : items.compactMap { item in
                 guard let date = HubDate.parse(item["datetime"]?.string) else { return nil }
                 return ForecastDay(
                     date: date,
@@ -907,6 +921,43 @@ final class HubStore {
             }
         } catch {
             forecast = []
+        }
+    }
+
+    /// Turns NWS day and night periods into one entry per calendar day: the
+    /// daytime period gives the high and the picture, the night that starts
+    /// that evening gives the low, and the rain chance is the larger of the two.
+    /// Late in the day the first entry is tonight only, so it has no high.
+    private static func pairPeriods(_ items: [JSONValue]) -> [ForecastDay] {
+        struct Period { let start: Date; let isDay: Bool; let temperature: Double?; let condition: String; let rain: Double? }
+        let periods: [Period] = items.compactMap { item in
+            guard let start = HubDate.parse(item["datetime"]?.string) else { return nil }
+            return Period(
+                start: start,
+                isDay: item["is_daytime"]?.bool ?? true,
+                temperature: item["temperature"]?.double,
+                condition: item["condition"]?.string ?? "",
+                rain: item["precipitation_probability"]?.double
+            )
+        }
+        let calendar = Calendar.current
+        var days: [Date: (day: Period?, night: Period?)] = [:]
+        for period in periods {
+            let key = calendar.startOfDay(for: period.start)
+            var entry = days[key] ?? (nil, nil)
+            if period.isDay { entry.day = entry.day ?? period } else { entry.night = entry.night ?? period }
+            days[key] = entry
+        }
+        return days.keys.sorted().map { key in
+            let entry = days[key]!
+            let rains = [entry.day?.rain, entry.night?.rain].compactMap { $0 }
+            return ForecastDay(
+                date: key,
+                condition: entry.day?.condition ?? entry.night?.condition ?? "",
+                high: entry.day?.temperature,
+                low: entry.night?.temperature,
+                precipitationChance: rains.max()
+            )
         }
     }
 

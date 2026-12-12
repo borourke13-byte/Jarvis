@@ -59,7 +59,7 @@ struct WeatherScreen: View {
     }
 
     var body: some View {
-        if let weather = hub.list("weather").first {
+        if let weather = hub.weatherEntity {
             Panel(padding: 24) {
                 // Details beside the temperature when there's room, below it on a phone.
                 ViewThatFits(in: .horizontal) {
@@ -131,13 +131,15 @@ struct WeatherScreen: View {
                     }
                 }
             }
-            Text("From the hub's built-in weather service (\(weather.name)). A weather source hasn't been chosen for Jarvis yet.")
+            Text(hub.weatherIsNWS
+                 ? "From the National Weather Service (\(weather.name)). Days pair the daytime high with that night's low."
+                 : "From the hub's weather service (\(weather.name)). The National Weather Service isn't on the hub.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
         } else {
             NotConnectedNote(
-                title: "No weather source yet",
-                detail: "A weather source for Powell and other places hasn't been chosen yet."
+                title: "No weather on the hub",
+                detail: "Add the National Weather Service on the hub to see Powell's weather here."
             )
         }
     }

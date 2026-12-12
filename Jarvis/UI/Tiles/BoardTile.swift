@@ -50,7 +50,7 @@ struct BoardTile: View {
         .background {
             ZStack(alignment: .topTrailing) {
                 Theme.tile
-                if area == .weather, let weather = hub.list("weather").first {
+                if area == .weather, let weather = hub.weatherEntity {
                     WeatherBackdrop(condition: weather.state)
                 }
                 if area == .security {
@@ -863,7 +863,7 @@ struct WeatherTile: View {
     @Environment(\.tileSize) private var size
 
     var body: some View {
-        if let weather = hub.list("weather").first {
+        if let weather = hub.weatherEntity {
             if size.height == 1 && size.width >= 2 && !hub.forecast.isEmpty {
                 // Wide but short: today on the left, the days ahead beside it.
                 HStack(alignment: .center, spacing: 18) {
@@ -879,7 +879,7 @@ struct WeatherTile: View {
                 }
             }
         } else {
-            QuietTile(text: "Weather source not chosen yet")
+            QuietTile(text: "No weather on the hub")
         }
     }
 
