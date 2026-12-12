@@ -25,20 +25,83 @@ struct WeatherNow: View {
     }
 }
 
-/// Feels-like, wind and humidity.
+/// Every reading the hub has: feels-like, wind with direction and gusts,
+/// humidity, dew point, pressure and visibility. The NWS weather entity
+/// carries wind, humidity, pressure and visibility; feels-like (wind chill
+/// or heat index), gusts and dew point come from the NWS sensors, which the
+/// hub adds switched off, so they show once they're turned on there.
 struct WeatherDetails: View {
+    @Environment(HubStore.self) private var hub
     let weather: HubEntity
     let alignment: HorizontalAlignment
+
+    /// An NWS sensor's reading, by the end of its entity id (e.g. "wind_chill").
+    private func sensor(_ suffix: String) -> HubEntity? {
+        hub.list(platform: "nws", domain: "sensor").first {
+            $0.entityId.hasSuffix(suffix) && Double($0.state) != nil
+        }
+    }
+
+    private func number(_ entity: HubEntity?) -> Double? {
+        entity.flatMap { Double($0.state) }
+    }
+
+    private static func compass(_ degrees: Double) -> String {
+        let points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+        let index = Int(((degrees.truncatingRemainder(dividingBy: 360) + 360 + 22.5) / 45).rounded(.down)) % 8
+        return points[index]
+    }
+
+    private var feelsLike: Double? {
+        number(sensor("wind_chill")) ?? number(sensor("heat_index")) ?? weather["apparent_temperature"]?.double
+    }
+
+    private var windText: String? {
+        guard let wind = weather["wind_speed"]?.double ?? number(sensor("wind_speed")) else { return nil }
+        let unit = weather["wind_speed_unit"]?.string ?? sensor("wind_speed")?["unit_of_measurement"]?.string ?? ""
+        var text = "Wind \(Int(wind.rounded())) \(unit)"
+        if let bearing = weather["wind_bearing"]?.double ?? number(sensor("wind_direction")) {
+            text += " from the \(Self.compass(bearing))"
+        }
+        if let gust = weather["wind_gust_speed"]?.double ?? number(sensor("wind_gust")), gust > wind {
+            text += ", gusts \(Int(gust.rounded()))"
+        }
+        return text
+    }
+
+    private var pressureText: String? {
+        guard let pressure = weather["pressure"]?.double else { return nil }
+        let unit = weather["pressure_unit"]?.string ?? ""
+        let shown = pressure < 100 ? String(format: "%.2f", pressure) : "\(Int(pressure.rounded()))"
+        return "Pressure \(shown) \(unit)"
+    }
+
+    private var visibilityText: String? {
+        guard let visibility = weather["visibility"]?.double else { return nil }
+        let unit = weather["visibility_unit"]?.string ?? ""
+        let shown = visibility < 10 ? String(format: "%.1f", visibility) : "\(Int(visibility.rounded()))"
+        return "Visibility \(shown) \(unit)"
+    }
+
     var body: some View {
         VStack(alignment: alignment, spacing: 8) {
-            if let feels = weather["apparent_temperature"]?.double {
+            if let feels = feelsLike {
                 Label("Feels like \(formatTemperature(feels))", systemImage: "thermometer.medium")
             }
-            if let wind = weather["wind_speed"]?.double {
-                Label("Wind \(Int(wind.rounded())) \(weather["wind_speed_unit"]?.string ?? "")", systemImage: "wind")
+            if let windText {
+                Label(windText, systemImage: "wind")
             }
-            if let humidity = weather["humidity"]?.double {
-                Label("\(Int(humidity))% humidity", systemImage: "humidity")
+            if let humidity = weather["humidity"]?.double ?? number(sensor("relative_humidity")) {
+                Label("\(Int(humidity.rounded()))% humidity", systemImage: "humidity")
+            }
+            if let dew = weather["dew_point"]?.double ?? number(sensor("dew_point")) {
+                Label("Dew point \(formatTemperature(dew))", systemImage: "drop")
+            }
+            if let pressureText {
+                Label(pressureText, systemImage: "gauge.with.dots.needle.50percent")
+            }
+            if let visibilityText {
+                Label(visibilityText, systemImage: "eye")
             }
         }
         .font(.subheadline)
