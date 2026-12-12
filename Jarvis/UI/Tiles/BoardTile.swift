@@ -1229,7 +1229,7 @@ enum MediaText {
         }
         return groups.values
             .compactMap { $0.max { rank($0) < rank($1) } }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { name($0, hub).localizedCaseInsensitiveCompare(name($1, hub)) == .orderedAscending }
     }
 
     /// The name shown for a TV or speaker. Brian asked (2026-12-11) for the
