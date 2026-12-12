@@ -488,7 +488,7 @@ struct PlaceBubble: View {
                         ForEach(members) { entity in
                             VStack(spacing: 2) {
                                 FamilyPin(entity: entity, isPet: pets.contains(entity), focused: focused == entity.entityId, size: 20)
-                                Text(pets.contains(entity) ? FamilyList.petName(entity) : FamilyList.mapName(entity))
+                                Text(pets.contains(entity) ? FamilyList.petName(entity) : FamilyList.personName(entity))
                                     .font(.system(size: 9, weight: .semibold))
                                     .foregroundStyle(Color(hex: 0xC9D6E3))
                                     .lineLimit(1)
@@ -543,7 +543,7 @@ struct FamilyMarker: View {
                 VStack(spacing: 1) {
                     FamilyPin(entity: entity, isPet: pets.contains(entity), focused: false, size: 20)
                         .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                    Text(pets.contains(entity) ? FamilyList.petName(entity) : FamilyList.mapName(entity))
+                    Text(pets.contains(entity) ? FamilyList.petName(entity) : FamilyList.personName(entity))
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .shadow(color: .black.opacity(0.8), radius: 2)
@@ -571,7 +571,7 @@ struct FamilyMarker: View {
         let width = compact
             // Each column is as wide as its name (about 5.5 pt a letter at 9 pt).
             ? group.members.reduce(CGFloat(12)) { total, entity in
-                total + max(face, CGFloat(FamilyList.mapName(entity).count) * 5.5) + 8
+                total + max(face, CGFloat(FamilyList.personName(entity).count) * 5.5) + 8
             }
             : CGFloat(group.members.count) * (face + gap) + 20
         let height = face + (compact ? 26 : 43)
@@ -653,10 +653,6 @@ struct FamilyPin: View {
             if isPet {
                 Image(systemName: "pawprint.fill")
                     .font(.system(size: size * 0.44, weight: .bold))
-                    .foregroundStyle(Theme.ground)
-            } else if let symbol = FamilyList.pinSymbol(entity) {
-                Image(systemName: symbol)
-                    .font(.system(size: size * 0.42, weight: .bold))
                     .foregroundStyle(Theme.ground)
             } else {
                 Text(String(FamilyList.personName(entity).prefix(1)))

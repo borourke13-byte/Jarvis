@@ -1616,32 +1616,7 @@ enum FamilyList {
     /// The person's name, not the phone's: "Brian's iPhone 17 Pro" and
     /// "iPhone (Gillian)" both read as the person's first name.
     static func personName(_ entity: HubEntity) -> String {
-        renamed(rawPersonName(entity))
-    }
-
-    /// Names Brian asked to show differently (2026-12-11: the phone that
-    /// reads as "COU" is his work phone).
-    private static let renames: [String: String] = ["COU": "Brian's Work Phone"]
-
-    private static func renamed(_ name: String) -> String {
-        renames.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value ?? name
-    }
-
-    /// Shorter names for the map's small labels, where a long name would run
-    /// into the next face.
-    private static let mapRenames: [String: String] = ["COU": "Work Phone"]
-
-    /// The name under a face on the map.
-    static func mapName(_ entity: HubEntity) -> String {
-        let raw = rawPersonName(entity)
-        return mapRenames.first { $0.key.caseInsensitiveCompare(raw) == .orderedSame }?.value ?? renamed(raw)
-    }
-
-    /// A symbol for the map face instead of a first letter, for phones that
-    /// aren't a person of their own (the work phone would otherwise be a
-    /// second "B" next to Brian's).
-    static func pinSymbol(_ entity: HubEntity) -> String? {
-        rawPersonName(entity).caseInsensitiveCompare("COU") == .orderedSame ? "briefcase.fill" : nil
+        rawPersonName(entity)
     }
 
     private static func rawPersonName(_ entity: HubEntity) -> String {
