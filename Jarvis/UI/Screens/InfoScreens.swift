@@ -132,7 +132,7 @@ struct WeatherScreen: View {
                 }
             }
             Text(hub.weatherIsNWS
-                 ? "From the National Weather Service (\(weather.name)). Days pair the daytime high with that night's low."
+                 ? "From the National Weather Service station \(weather.name.split(separator: " ").last.map(String.init) ?? ""). Days pair the daytime high with that night's low."
                  : "From the hub's weather service (\(weather.name)). The National Weather Service isn't on the hub.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
