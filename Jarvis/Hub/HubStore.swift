@@ -500,6 +500,7 @@ final class HubStore {
             while !Task.isCancelled, gen == self.generation {
                 await self.refreshCalendar()
                 await self.refreshForecast()
+                await self.checkICloudSignIn()
                 // Try again soon after a failed calendar read, otherwise every 15 minutes.
                 let wait: UInt64 = self.calendarFailures > 0 ? 30 : 15 * 60
                 try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
@@ -1018,6 +1019,27 @@ final class HubStore {
     /// Adds that rule to the hub once; it shows in the hub's Automations as
     /// "Jarvis iCloud keep-alive" and can be turned off or deleted there.
     static let keepAliveId = "jarvis_icloud_keep_alive"
+
+    /// True when the hub's Apple iCloud sign-in has run out and is waiting
+    /// for Brian to sign in again, so family locations have stopped updating
+    /// (2026-12-12: signed out at 7:50 am and the maps froze all day).
+    private(set) var iCloudNeedsSignIn = false
+
+    /// Asks the hub whether iCloud is waiting for a new sign-in: either a
+    /// "reauth" flow the hub started after Apple refused it, or an iCloud
+    /// connection that failed to start. Left as it was if the hub won't say.
+    func checkICloudSignIn() async {
+        guard platforms.values.contains("icloud") else { iCloudNeedsSignIn = false; return }
+        guard let flows = try? await request(["type": "config_entries/flow/progress"]) else { return }
+        let reauthWaiting = (flows.array ?? []).contains {
+            $0["handler"]?.string == "icloud" && $0["context"]?["source"]?.string == "reauth"
+        }
+        var failedToStart = false
+        if let entries = try? await request(["type": "config_entries/get", "domain": "icloud"]) {
+            failedToStart = (entries.array ?? []).contains { $0["state"]?.string == "setup_error" }
+        }
+        iCloudNeedsSignIn = reauthWaiting || failedToStart
+    }
 
     private func ensureICloudKeepAlive() async {
         guard platforms.values.contains("icloud") else { return }

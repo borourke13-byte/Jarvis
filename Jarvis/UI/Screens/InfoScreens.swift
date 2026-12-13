@@ -410,6 +410,18 @@ struct FamilyScreen: View {
         let people = FamilyList.people(hub)
         let pets = FamilyList.pets(hub)
         let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
+        if hub.iCloudNeedsSignIn {
+            Panel {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("iCloud needs signing in again", systemImage: "exclamationmark.triangle")
+                        .font(.headline)
+                        .foregroundStyle(Theme.warm)
+                    Text("Apple signed the hub out of iCloud, so these places are where everyone was last seen. In the Home Assistant app, open Settings, then Devices & services, and choose Reconfigure on the iCloud card. Enter the Apple password, then the code Apple shows on your iPhone.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                }
+            }
+        }
         if !located.isEmpty {
             GeometryReader { geo in
             MapReader { proxy in
@@ -510,6 +522,8 @@ struct FamilyScreen: View {
         Text("Anyone you follow only in Find My's People tab can't be shown yet.")
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
+            // Re-ask on opening, so the iCloud warning clears soon after signing in.
+            .task { await hub.checkICloudSignIn() }
     }
 }
 
