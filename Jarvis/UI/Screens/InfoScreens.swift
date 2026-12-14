@@ -410,7 +410,7 @@ struct FamilyScreen: View {
         let people = FamilyList.people(hub)
         let pets = FamilyList.pets(hub)
         let located = (people + pets).filter { $0["latitude"]?.double != nil && $0["longitude"]?.double != nil }
-        if hub.iCloudNeedsSignIn {
+        if hub.iCloudNeedsSignIn && people.contains(where: { !FamilyList.isFamilyLocator($0) }) {
             Panel {
                 VStack(alignment: .leading, spacing: 8) {
                     Label("iCloud needs signing in again", systemImage: "exclamationmark.triangle")

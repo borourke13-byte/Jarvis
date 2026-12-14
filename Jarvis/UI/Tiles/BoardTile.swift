@@ -1584,6 +1584,11 @@ struct FamilyRow: View {
         if isPet {
             return FamilyList.petSensor(hub, pet: entity, matching: ["battery"]).flatMap { Double($0.state) }.map { Int($0.rounded()) }
         }
+        if FamilyList.isFamilyLocator(entity) {
+            // Family Locator keeps the battery in its own sensor.
+            let member = entity.entityId.dropFirst("device_tracker.".count)
+            return hub.entities["sensor.\(member)_battery_level"].flatMap { Double($0.state) }.map { Int($0.rounded()) }
+        }
         return (entity["battery_level"]?.double ?? entity["battery"]?.double).map { Int($0.rounded()) }
     }
 
@@ -1600,17 +1605,69 @@ struct FamilyRow: View {
 
 @MainActor
 enum FamilyList {
-    /// Family members, located by their iPhones from the hub's Apple
-    /// (iCloud) connection. Brian asked for iPhones only, so iPads, Macs and
-    /// watches are left out. Without any, falls back to people set up in the hub.
+    /// Family members. Anyone set up in the hub's Family Locator
+    /// (hurrell87/family-locator, OwnTracks on their phone) is located by it;
+    /// everyone else still comes from their iPhone in the hub's Apple
+    /// (iCloud) connection, so the family can move over one phone at a time.
+    /// Brian asked for iPhones only, so iPads, Macs and watches are left out.
+    /// Without any, falls back to people set up in the hub.
     static func people(_ hub: HubStore) -> [HubEntity] {
+        let located = hub.list(platform: "family_locator", domain: "device_tracker")
+        // Matched on first name: "Gillian" in Family Locator replaces "Gillian's iPhone".
+        let firstName = { (entity: HubEntity) in
+            String(personName(entity).split(separator: " ").first ?? "").lowercased()
+        }
+        let movedOver = Set(located.map(firstName))
         let phones = hub.list(platform: "icloud", domain: "device_tracker")
             .filter { $0.name.localizedCaseInsensitiveContains("iphone")
                 || ($0["device_name"]?.string ?? "").localizedCaseInsensitiveContains("iphone") }
             // Brian's work phone (the hub's "COU-iPhone"), left out at his request 2026-12-11.
             .filter { rawPersonName($0).caseInsensitiveCompare("COU") != .orderedSame }
-        if !phones.isEmpty { return phones.sorted { personName($0) < personName($1) } }
+            .filter { !movedOver.contains(firstName($0)) }
+        let everyone = located + phones
+        if !everyone.isEmpty { return everyone.sorted { personName($0) < personName($1) } }
         return hub.list("person")
+    }
+
+    /// A person located by Family Locator. Its trackers are always named
+    /// device_tracker.family_locator_<member>.
+    static func isFamilyLocator(_ entity: HubEntity) -> Bool {
+        entity.entityId.hasPrefix("device_tracker.family_locator_")
+    }
+
+    /// Family Locator's word for a phone it can't hear from, the same words
+    /// its own status sensor uses (sensor.py OFF_LABELS, v0.7.7).
+    private static let locatorOffLabels = [
+        "no_signal": "No signal",
+        "phone_dead": "Phone off",
+        "location_off": "Location off",
+        "waiting_for_phone": "Not connected yet",
+    ]
+
+    /// Family Locator's phone has gone quiet (or was never connected).
+    static func locatorIsOff(_ entity: HubEntity) -> Bool {
+        isFamilyLocator(entity) && locatorOffLabels[entity["status"]?.string ?? ""] != nil
+    }
+
+    /// "Driving · 45 mph", "Walking", or "No signal · Home" from Family
+    /// Locator's tracker; nil when the person is simply somewhere.
+    private static func locatorStatus(_ entity: HubEntity, place: String) -> String? {
+        if let off = locatorOffLabels[entity["status"]?.string ?? ""] {
+            return place == "Unknown" || place == "Away" ? off : "\(off) · \(place)"
+        }
+        // Family Locator only trusts "motion" for a while after the last
+        // report (15 min on the road plus a minute); so does Jarvis.
+        if let seen = HubDate.parse(entity["last_seen"]?.string),
+           Date().timeIntervalSince(seen) > 16 * 60 { return nil }
+        switch entity["motion"]?.string {
+        case "drive", "drive_stopped":
+            if let mph = entity["speed_mph"]?.double, mph >= 5 { return "Driving · \(Int(mph.rounded())) mph" }
+            return "Driving"
+        case "walk":
+            return "Walking"
+        default:
+            return nil
+        }
     }
 
     /// The person's name, not the phone's: "Brian's iPhone 17 Pro" and
@@ -1646,7 +1703,7 @@ enum FamilyList {
     }
 
     static func isHome(_ entity: HubEntity) -> Bool {
-        !isStale(entity) && FamilyPlaces.shared.isHome(entity, name: personName(entity))
+        !isStale(entity) && !locatorIsOff(entity) && FamilyPlaces.shared.isHome(entity, name: personName(entity))
     }
 
     /// The hub's iCloud connection normally refreshes a phone every few
@@ -1656,6 +1713,9 @@ enum FamilyList {
     static let staleAfter: TimeInterval = 60 * 60
 
     static func isStale(_ entity: HubEntity) -> Bool {
+        // A parked phone reports to Family Locator only when it moves, and
+        // Family Locator itself says when a phone has gone quiet.
+        if isFamilyLocator(entity) { return false }
         guard let updated = entity.lastUpdated else { return false }
         return Date().timeIntervalSince(updated) > staleAfter
     }
@@ -1694,6 +1754,9 @@ enum FamilyList {
     static func whereabouts(_ entity: HubEntity, isPet: Bool = false) -> String {
         if !isPet {
             let place = FamilyPlaces.shared.whereabouts(entity, name: personName(entity))
+            if isFamilyLocator(entity), let status = locatorStatus(entity, place: place) {
+                return status
+            }
             if isStale(entity), let updated = entity.lastUpdated, place != "Unknown" {
                 return "\(place) · \(shortAge(updated)) ago"
             }
