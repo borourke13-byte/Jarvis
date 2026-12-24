@@ -15,6 +15,9 @@ struct CameraPicture: View {
     var refreshSeconds: Double = 10
     /// Fill all the space given (on a board tile) instead of keeping a 16:9 box.
     var fill = false
+    /// Ask for a still picture even from a camera that can go live. Nest
+    /// cameras have none to give; a garage camera may.
+    var tryStill = false
 
     @State private var image: PlatformImage?
     @State private var fetchedAt: Date?
@@ -76,7 +79,7 @@ struct CameraPicture: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task(id: entity.entityId) {
             while !Task.isCancelled {
-                if !entity.isOffline, !hub.liveOnlyCameras.contains(entity.entityId), let data = await hub.cameraPicture(entity.entityId) {
+                if !entity.isOffline, tryStill || !hub.liveOnlyCameras.contains(entity.entityId), let data = await hub.cameraPicture(entity.entityId) {
                     image = PlatformImage(data: data)
                     fetchedAt = Date()
                 }

@@ -33,7 +33,7 @@ struct AreaScreen: View {
         case .media: MediaScreen()
         case .sprinklers: SprinklersScreen()
         case .calendar: CalendarScreen()
-        case .cars: CarsScreen()
+        case .cars: GarageScreen()
         case .family: FamilyScreen()
         }
     }

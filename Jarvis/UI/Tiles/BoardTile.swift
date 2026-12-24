@@ -90,7 +90,7 @@ struct BoardTile: View {
         case .media: MediaTile()
         case .sprinklers: SprinklersTile()
         case .calendar: CalendarTile()
-        case .cars: CarsTile()
+        case .cars: GarageTile()
         case .family: FamilyTile()
         }
     }
@@ -116,6 +116,8 @@ enum TileStatus {
             if google.hasStatus { return google.armState == .alarm || google.armState == .preAlarm ? Theme.alert : nil }
             if !google.openSensors.isEmpty { return Theme.warm }
             return hub.list("alarm_control_panel").first?.state == "triggered" ? Theme.alert : nil
+        case .cars:
+            return Garage.glow(hub)
         default:
             return nil
         }

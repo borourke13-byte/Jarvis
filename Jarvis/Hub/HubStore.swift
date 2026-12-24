@@ -577,9 +577,10 @@ final class HubStore {
         // (no values), to see what newly connected things offer.
         let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
             let platform = platforms[entity.entityId] ?? "?"
-            // Car and weather (NWS) readings also get their value, to check how Jarvis shows them.
+            // Car, weather (NWS) and myQ readings also get their value, to check how Jarvis shows them.
             let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor"].contains(entity.domain)
                 && !entity.entityId.hasSuffix("_car")) || entity.domain == "media_player"
+                || platform.localizedCaseInsensitiveContains("myq")
             // TVs and speakers also get their input and device, to sort out duplicates.
             let mediaInfo = entity.domain == "media_player"
                 ? " | source=\(entity["source"]?.string ?? "-") | device=\(deviceIds[entity.entityId] ?? "-")"
