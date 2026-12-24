@@ -250,7 +250,7 @@ struct CamerasScreen: View {
         if ringBanner {
             HStack(spacing: 10) {
                 Image(systemName: "bell.fill")
-                Text("Someone's at the front door").font(.headline)
+                Text(hub.doorbellRing?.atGarage == true ? "Someone's at the garage keypad" : "Someone's at the front door").font(.headline)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)

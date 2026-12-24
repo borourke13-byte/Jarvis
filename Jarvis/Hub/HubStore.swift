@@ -577,9 +577,10 @@ final class HubStore {
         // (no values), to see what newly connected things offer.
         let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
             let platform = platforms[entity.entityId] ?? "?"
-            // Car and weather (NWS) readings also get their value, to check how Jarvis shows them.
+            // Car, weather (NWS) and myQ readings also get their value, to check how Jarvis shows them.
             let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor"].contains(entity.domain)
                 && !entity.entityId.hasSuffix("_car")) || entity.domain == "media_player"
+                || platform.localizedCaseInsensitiveContains("myq")
             // TVs and speakers also get their input and device, to sort out duplicates.
             let mediaInfo = entity.domain == "media_player"
                 ? " | source=\(entity["source"]?.string ?? "-") | device=\(deviceIds[entity.entityId] ?? "-")"
@@ -651,6 +652,8 @@ final class HubStore {
         let at: Date
         /// The doorbell's camera, to watch live.
         let camera: String?
+        /// The myQ garage keypad has a doorbell of its own.
+        var atGarage = false
     }
 
     /// Set each time someone presses the doorbell, so the screen can jump to
@@ -669,7 +672,8 @@ final class HubStore {
         else { return }
         let device = deviceIds[entity.entityId]
         let camera = list("camera").first { device != nil && deviceIds[$0.entityId] == device } ?? doorbellCamera
-        doorbellRing = DoorbellRing(at: Date(), camera: camera?.entityId)
+        doorbellRing = DoorbellRing(at: Date(), camera: camera?.entityId,
+                                    atGarage: platforms[entity.entityId]?.localizedCaseInsensitiveContains("myq") == true)
     }
 
     // MARK: Sending

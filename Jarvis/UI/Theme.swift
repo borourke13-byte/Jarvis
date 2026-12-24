@@ -72,7 +72,7 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         case .media: return "tv"
         case .sprinklers: return "drop"
         case .calendar: return "calendar"
-        case .cars: return "car.2"
+        case .cars: return "door.garage.closed"
         case .family: return "person.2"
         }
     }
