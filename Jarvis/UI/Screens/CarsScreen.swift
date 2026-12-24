@@ -1,0 +1,749 @@
+import SwiftUI
+import MapKit
+import UniformTypeIdentifiers
+
+/// Cars connected to the hub: the Ram through the community Uconnect
+/// connector, the Mercedes through the community MercedesME 2020 connector.
+/// Each car is one hub device; Jarvis keeps one of its entities as the car
+/// and finds the rest as that entity's siblings.
+@MainActor
+enum Cars {
+    /// Connectors that bring in cars.
+    static let platforms = ["uconnect", "mbapi2020"]
+
+    static func vehicles(_ hub: HubStore) -> [HubEntity] {
+        var result: [HubEntity] = []
+        for platform in platforms {
+            let all = hub.list(platform: platform)
+            let devices = Set(all.compactMap { hub.deviceIds[$0.entityId] })
+            for device in devices.sorted() {
+                let parts = all.filter { hub.deviceIds[$0.entityId] == device }
+                if let anchor = parts.first(where: { $0.domain == "device_tracker" })
+                    ?? parts.first(where: { $0.domain == "sensor" && $0.entityId.hasSuffix("_car") })
+                    ?? parts.first {
+                    result.append(anchor)
+                }
+            }
+        }
+        return result
+    }
+
+    static func platform(_ hub: HubStore, _ vehicle: HubEntity) -> String {
+        hub.platforms[vehicle.entityId] ?? ""
+    }
+
+    static func name(_ hub: HubStore, _ vehicle: HubEntity) -> String {
+        if platform(hub, vehicle) == "mbapi2020" { return "GLE 450" }
+        let name = vehicle.name
+        if name.hasSuffix(" Location") { return String(name.dropLast(" Location".count)) }
+        return name
+    }
+
+    /// A part's own name, without the car name or the VIN the hub puts first.
+    static func partName(_ hub: HubStore, _ vehicle: HubEntity, _ part: HubEntity) -> String {
+        var words = part.name.split(separator: " ").map(String.init)
+        if let first = words.first, first.count == 17, first.allSatisfy({ $0.isLetter || $0.isNumber }) {
+            words.removeFirst()
+        }
+        let text = words.joined(separator: " ")
+        let prefix = name(hub, vehicle) + " "
+        return text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+    }
+
+    /// The car's entity whose id ends with one of the given words. Each
+    /// connector names things its own way, so callers list both.
+    static func part(_ hub: HubStore, _ vehicle: HubEntity, _ suffixes: String..., domain: String = "sensor") -> HubEntity? {
+        let siblings = [vehicle] + hub.siblings(of: vehicle)
+        for suffix in suffixes {
+            if let match = siblings.first(where: { $0.domain == domain && $0.entityId.hasSuffix(suffix) }) { return match }
+        }
+        return nil
+    }
+
+    static func reading(_ entity: HubEntity?) -> String? {
+        guard let entity, !entity.isOffline, !entity.state.isEmpty else { return nil }
+        let unit = entity["unit_of_measurement"]?.string ?? ""
+        if entity.state == "unknown" { return nil }
+        let value: String
+        if entity.entityId.hasSuffix("_starter_battery_state") {
+            // MercedesME 2020 codes, from its README.
+            switch entity.state {
+            case "0": return "OK"
+            case "1": return "Partly charged"
+            case "2": return "Car not available"
+            case "3": return "Remote service off"
+            case "4": return "Car no longer available"
+            default: return entity.state
+            }
+        }
+        if let number = Double(entity.state) {
+            // Whole numbers above 100 (odometer, range), otherwise one decimal
+            // only when it isn't .0 (12.6 V, but 36 psi).
+            let tenth = (number * 10).rounded() / 10
+            if abs(number) >= 100 || tenth.rounded() == tenth {
+                value = Int(number.rounded()).formatted(.number.grouping(.automatic))
+            } else {
+                value = tenth.formatted(.number.precision(.fractionLength(1)))
+            }
+        } else {
+            value = entity.state.capitalized
+        }
+        if unit.isEmpty { return value }
+        return unit == "%" ? "\(value)%" : "\(value) \(unit)"
+    }
+
+    /// Warnings the car reports: low fuel or fluids, tires, stolen vehicle.
+    /// (The Mercedes window reading's codes aren't documented, so it isn't used.)
+    static func warnings(_ hub: HubStore, _ vehicle: HubEntity) -> [String] {
+        let siblings = hub.siblings(of: vehicle).filter { $0.domain == "binary_sensor" }
+        let result = siblings
+            .filter { entity in entity.state == "on" && ["warning", "low_fuel", "stolen"].contains { entity.entityId.contains($0) } }
+            .map { partName(hub, vehicle, $0) }
+        return result.sorted()
+    }
+
+    static func lock(_ hub: HubStore, _ vehicle: HubEntity) -> HubEntity? {
+        hub.siblings(of: vehicle).first { $0.domain == "lock" }
+    }
+
+    /// Locked or not, from a lock control if the hub has one, otherwise
+    /// from the Mercedes lock reading. Codes per the MercedesME 2020 README:
+    /// 0 unlocked, 1 locked from inside, 2 locked from outside, 3 partly unlocked.
+    static func lockStatus(_ hub: HubStore, _ vehicle: HubEntity) -> (locked: Bool, text: String)? {
+        if let lock = lock(hub, vehicle), !lock.isOffline {
+            return (lock.state == "locked", lock.state.capitalized)
+        }
+        guard let sensor = part(hub, vehicle, "_lock"), !sensor.isOffline else { return nil }
+        switch sensor.state {
+        case "0": return (false, "Unlocked")
+        case "1": return (true, "Locked from inside")
+        case "2": return (true, "Locked")
+        case "3": return (false, "Partly unlocked")
+        default: return nil
+        }
+    }
+
+    /// The car's location, when the connector reports one.
+    static func whereabouts(_ hub: HubStore, _ vehicle: HubEntity) -> String? {
+        guard vehicle.domain == "device_tracker" else { return nil }
+        return FamilyPlaces.shared.whereabouts(vehicle, name: name(hub, vehicle))
+    }
+
+    /// Where the car is on the map, when the hub knows.
+    static func coordinate(_ vehicle: HubEntity) -> CLLocationCoordinate2D? {
+        guard vehicle.domain == "device_tracker",
+              let lat = vehicle["latitude"]?.double, let lon = vehicle["longitude"]?.double else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
+
+    static let noLocation = "Location not available yet"
+
+    /// Remote commands the connector offers as buttons (horn, lights, and so on).
+    static func commands(_ hub: HubStore, _ vehicle: HubEntity) -> [HubEntity] {
+        hub.siblings(of: vehicle).filter { $0.domain == "button" && !$0.isOffline }
+            .sorted { $0.name < $1.name }
+    }
+}
+
+struct CarsTile: View {
+    @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
+
+    var body: some View {
+        let vehicles = Cars.vehicles(hub)
+        if vehicles.isEmpty {
+            QuietTile(text: hub.hasLoaded ? "No cars connected yet" : "Waiting for the hub")
+        } else {
+            // Cars side by side when the tile is wide, stacked when it's tall;
+            // each car gets an equal share of the space.
+            let sideBySide = size.width >= 2 && size.width >= size.height
+            let share = sideBySide ? size.height : max(1, size.height / vehicles.count)
+            let layout = sideBySide
+                ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+                : AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            layout {
+                ForEach(vehicles) { vehicle in
+                    CarCard(vehicle: vehicle, rows: share, wide: !sideBySide && size.width >= 2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+    }
+}
+
+/// One car on the Garage tile. With more room it adds its photo, mileage,
+/// oil, tire pressures and when it last reported.
+struct CarCard: View {
+    @Environment(HubStore.self) private var hub
+    @Environment(\.tileSize) private var size
+    let vehicle: HubEntity
+    /// Board rows of height this car has.
+    let rows: Int
+    /// Room to put the photo beside the details.
+    var wide = false
+    @State private var picture: PlatformImage?
+
+    var body: some View {
+        let fuelPart = Cars.part(hub, vehicle, "fuel_remaining", "fuel_level")
+        let range = Cars.reading(Cars.part(hub, vehicle, "driving_range", "range_liquid"))
+        let warnings = Cars.warnings(hub, vehicle)
+        let showPhoto = rows >= 2 && picture != nil
+        let layout = wide && showPhoto
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        layout {
+            if showPhoto, let picture {
+                photo(picture)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: wide ? 220 : .infinity, maxHeight: .infinity)
+                    .frame(minHeight: 70)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(Cars.name(hub, vehicle))
+                        .font(.system(size: 16 * min(size.scale, 1.3), weight: .semibold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    if let lock = Cars.lockStatus(hub, vehicle) {
+                        Image(systemName: lock.locked ? "lock.fill" : "lock.open.fill")
+                            .foregroundStyle(lock.locked ? Theme.good : Theme.warm)
+                            .accessibilityLabel(lock.text)
+                    }
+                }
+                gap
+                // A one-cell tile shows fuel and range as words, without the bar.
+                FuelGauge(part: fuelPart, range: range, showBar: size.isExpanded)
+                if size.isExpanded {
+                    gap
+                    Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !warnings.isEmpty {
+                    gap
+                    Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.alert)
+                        .lineLimit(2)
+                }
+                if rows >= 2 || size.isExpanded {
+                    gap
+                    let odometer = Cars.reading(Cars.part(hub, vehicle, "odometer"))
+                    let oil = Cars.reading(Cars.part(hub, vehicle, "oil_life"))
+                    // Side by side when they fit, one under the other when not.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) { mileage(odometer, oil) }
+                        VStack(alignment: .leading, spacing: 4) { mileage(odometer, oil) }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+                }
+                if rows >= 2 {
+                    let pressures = [("FL", "front_left_tire_pressure", "tire_pressure_front_left"),
+                                     ("FR", "front_right_tire_pressure", "tire_pressure_front_right"),
+                                     ("RL", "rear_left_tire_pressure", "tire_pressure_rear_left"),
+                                     ("RR", "rear_right_tire_pressure", "tire_pressure_rear_right")]
+                        .compactMap { tire in Cars.reading(Cars.part(hub, vehicle, tire.1, tire.2)).map { "\(tire.0) \($0)" } }
+                    if !pressures.isEmpty {
+                        gap
+                        // All four on one line when they fit, else front and rear on two.
+                        ViewThatFits(in: .horizontal) {
+                            Label(pressures.joined(separator: "  "), systemImage: "circle.circle")
+                                .lineLimit(1)
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(pressures.prefix(2).joined(separator: "  "))
+                                    Text(pressures.dropFirst(2).joined(separator: "  "))
+                                }
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                            } icon: {
+                                Image(systemName: "circle.circle")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                    }
+                    if let updated = Cars.part(hub, vehicle, "last_info_update_at", "last_location_update_at"),
+                       let date = HubDate.parse(updated.state) {
+                        gap
+                        Text("Reported \(date.relativeText)")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.secondary.opacity(0.8))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .task(id: vehicle.entityId) {
+            if let data = CarPictures.load(vehicle.entityId) { picture = PlatformImage(data: data) }
+        }
+    }
+
+    /// Space between lines that grows with the tile, so the lines spread out
+    /// evenly instead of bunching at the top.
+    private var gap: some View {
+        Spacer(minLength: 6).frame(maxHeight: rows >= 2 ? 22 : 10)
+    }
+
+    @ViewBuilder
+    private func mileage(_ odometer: String?, _ oil: String?) -> some View {
+        if let odometer {
+            Label(odometer, systemImage: "gauge.with.dots.needle.33percent").lineLimit(1).fixedSize()
+        }
+        if let oil {
+            Label("Oil \(oil)", systemImage: "drop.fill").lineLimit(1).fixedSize()
+        }
+    }
+
+    private func photo(_ image: PlatformImage) -> Image {
+        #if os(macOS)
+        Image(nsImage: image)
+        #else
+        Image(uiImage: image)
+        #endif
+    }
+}
+
+/// Fuel as a bar when the car reports a percentage, with the range beside it.
+struct FuelGauge: View {
+    let part: HubEntity?
+    let range: String?
+    var showBar = true
+
+    var body: some View {
+        // Every car shows its range the same way (Brian, 2026-12-02): on its
+        // own line under the fuel bar, or beside the fuel on a one-cell tile.
+        Group {
+            if showBar {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) { fuel }
+                    if let range {
+                        // Same size for every car: wrap rather than shrink.
+                        Text("\(range) range")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    fuel
+                    if let range { rangeText("· \(range)") }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func rangeText(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
+    @ViewBuilder
+    private var fuel: some View {
+        let percent = part.flatMap { $0["unit_of_measurement"]?.string == "%" ? Double($0.state) : nil }
+        Image(systemName: "fuelpump.fill")
+            .font(.caption)
+            .foregroundStyle(Theme.secondary)
+        if let percent, showBar {
+            Capsule().fill(Color.white.opacity(0.1))
+                .frame(height: 6)
+                .overlay(alignment: .leading) {
+                    GeometryReader { bar in
+                        Capsule()
+                            .fill(percent < 20 ? Theme.alert : Theme.accent)
+                            .frame(width: bar.size.width * min(max(percent / 100, 0), 1))
+                    }
+                }
+                .frame(minWidth: 40, maxWidth: 140)
+            Text("\(Int(percent.rounded()))%")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+        } else if let percent {
+            Text("\(Int(percent.rounded()))%")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+        } else if let fuel = Cars.reading(part) {
+            Text(fuel).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+        }
+    }
+}
+
+struct CarSummary: View {
+    @Environment(HubStore.self) private var hub
+    let vehicle: HubEntity
+    var detailed = false
+    var tires = false
+
+    var body: some View {
+        let fuel = Cars.reading(Cars.part(hub, vehicle, "fuel_remaining", "fuel_level"))
+        let range = Cars.reading(Cars.part(hub, vehicle, "driving_range", "range_liquid"))
+        let warnings = Cars.warnings(hub, vehicle)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text(Cars.name(hub, vehicle)).font(.headline).foregroundStyle(Theme.text)
+                if let lock = Cars.lockStatus(hub, vehicle) {
+                    Image(systemName: lock.locked ? "lock.fill" : "lock.open.fill")
+                        .foregroundStyle(lock.locked ? Theme.good : Theme.warm)
+                        .accessibilityLabel(lock.text)
+                }
+            }
+            HStack(spacing: 14) {
+                if let fuel { Label(fuel, systemImage: "fuelpump.fill") }
+                if let range { Label(range, systemImage: "road.lanes") }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.text)
+            Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
+            if !warnings.isEmpty {
+                Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.alert)
+                    .lineLimit(2)
+            }
+            if detailed {
+                HStack(spacing: 14) {
+                    if let odometer = Cars.reading(Cars.part(hub, vehicle, "odometer")) {
+                        Label(odometer, systemImage: "gauge.with.dots.needle.33percent")
+                    }
+                    if let oil = Cars.reading(Cars.part(hub, vehicle, "oil_life")) {
+                        Label("Oil \(oil)", systemImage: "drop.fill")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.secondary)
+            }
+            if tires {
+                let pressures = [("FL", "front_left_tire_pressure", "tire_pressure_front_left"),
+                                 ("FR", "front_right_tire_pressure", "tire_pressure_front_right"),
+                                 ("RL", "rear_left_tire_pressure", "tire_pressure_rear_left"),
+                                 ("RR", "rear_right_tire_pressure", "tire_pressure_rear_right")]
+                    .compactMap { tire in Cars.reading(Cars.part(hub, vehicle, tire.1, tire.2)).map { "\(tire.0) \($0)" } }
+                if !pressures.isEmpty {
+                    Label(pressures.joined(separator: "  "), systemImage: "circle.circle")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
+struct CarsScreen: View {
+    @Environment(HubStore.self) private var hub
+
+    var body: some View {
+        let vehicles = Cars.vehicles(hub)
+        if vehicles.isEmpty {
+            NotConnectedNote(
+                title: "No cars connected yet",
+                detail: "The Ram and the Mercedes appear here once they're connected to the hub."
+            )
+        }
+        ForEach(vehicles) { vehicle in
+            CarPanel(vehicle: vehicle)
+        }
+    }
+}
+
+struct CarPanel: View {
+    @Environment(HubStore.self) private var hub
+    let vehicle: HubEntity
+    @State private var picture: PlatformImage?
+    @State private var choosingPicture = false
+    @State private var confirming: HubEntity?
+    /// "lock" or "unlock" while the car's 4-digit PIN is being asked for.
+    @State private var lockAction: String?
+    @State private var carCode = ""
+
+    private func reading(_ suffixes: String...) -> String? {
+        let siblings = [vehicle] + hub.siblings(of: vehicle)
+        for suffix in suffixes {
+            if let match = siblings.first(where: { $0.domain == "sensor" && $0.entityId.hasSuffix(suffix) }) {
+                return Cars.reading(match)
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        let name = Cars.name(hub, vehicle)
+        let health = Cars.part(hub, vehicle, "health_report")
+        let lock = Cars.lock(hub, vehicle)
+        let lockStatus = Cars.lockStatus(hub, vehicle)
+        let commands = Cars.commands(hub, vehicle)
+        let facts: [(String, String?, String)] = [
+            ("Fuel", reading("fuel_remaining", "fuel_level"), "fuelpump.fill"),
+            ("Range", reading("driving_range", "range_liquid"), "road.lanes"),
+            ("Odometer", reading("odometer"), "gauge.with.dots.needle.33percent"),
+            ("Oil life", reading("oil_life"), "drop.fill"),
+            ("Battery", reading("12v_battery", "starter_battery_state"), "minus.plus.batteryblock"),
+            ("Doors", lockStatus?.text, "lock"),
+            ("Service due", health?["daysToService"]?.double.map { "in \(Int($0)) days" }, "wrench.and.screwdriver"),
+        ]
+        let tires: [(String, String?)] = [
+            ("Front left", reading("front_left_tire_pressure", "tire_pressure_front_left")),
+            ("Front right", reading("front_right_tire_pressure", "tire_pressure_front_right")),
+            ("Rear left", reading("rear_left_tire_pressure", "tire_pressure_rear_left")),
+            ("Rear right", reading("rear_right_tire_pressure", "tire_pressure_rear_right")),
+        ]
+        Panel(padding: 20) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(name).font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
+                        Label(Cars.whereabouts(hub, vehicle) ?? Cars.noLocation, systemImage: "mappin.and.ellipse")
+                            .foregroundStyle(Theme.secondary)
+                        if let updated = Cars.part(hub, vehicle, "last_info_update_at"),
+                           let date = HubDate.parse(updated.state) {
+                            Text("Last reported \(date.relativeText)")
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondary.opacity(0.8))
+                        }
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 6) {
+                        if let picture {
+                            pictureView(picture)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: 220, maxHeight: 120)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        Button(picture == nil ? "Add a picture…" : "Change picture…") { choosingPicture = true }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                    }
+                }
+
+                if let spot = Cars.coordinate(vehicle) {
+                    Map(initialPosition: .region(MKCoordinateRegion(center: spot, latitudinalMeters: 1500, longitudinalMeters: 1500))) {
+                        Marker(name, systemImage: "car.fill", coordinate: spot)
+                            .tint(Theme.accent)
+                    }
+                    // Re-centers when the car moves.
+                    .id("\(spot.latitude),\(spot.longitude)")
+                    .frame(height: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityLabel("Map showing where the \(name) is")
+                }
+
+                let warnings = Cars.warnings(hub, vehicle)
+                if !warnings.isEmpty {
+                    Label(warnings.joined(separator: ", "), systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.alert)
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], alignment: .leading, spacing: 12) {
+                    ForEach(facts.filter { $0.1 != nil }, id: \.0) { fact in
+                        factView(fact.0, fact.1, fact.2)
+                    }
+                }
+
+                if tires.contains(where: { $0.1 != nil }) {
+                    SectionTitle(text: "Tires")
+                    HStack(spacing: 12) {
+                        ForEach(tires, id: \.0) { tire in
+                            factView(tire.0, tire.1, "circle.circle")
+                        }
+                    }
+                }
+
+                if let lock {
+                    // The button matching the car's current state is lit and
+                    // says so: green "Locked", or amber "Unlocked".
+                    let current = Cars.lockStatus(hub, vehicle)?.locked
+                    HStack(spacing: 12) {
+                        lockButton(current == true ? "Locked" : "Lock", "lock.fill", lit: current == true, tint: Theme.good) { press("lock", lock) }
+                        lockButton(current == false ? "Unlocked" : "Unlock", "lock.open.fill", lit: current == false, tint: Theme.warm) { press("unlock", lock) }
+                    }
+                    .disabled(lock.isOffline)
+                    .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
+                        carCodeSheet(lock)
+                    }
+                }
+                if !commands.isEmpty {
+                    HStack(spacing: 12) {
+                        ForEach(commands) { command in
+                            Button(Cars.partName(hub, vehicle, command)) {
+                                confirming = command
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                if lock == nil && commands.isEmpty {
+                    Text("Lock, unlock and other remote controls aren't offered by the hub for this car yet, so this is view only.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                }
+            }
+        }
+        .confirmationDialog(confirming.map { "Send \"\(Cars.partName(hub, vehicle, $0))\" to the \(name)?" } ?? "",
+                            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible) {
+            Button("Send") {
+                if let command = confirming {
+                    Task { await hub.call("button", "press", entity: command.entityId) }
+                }
+                confirming = nil
+            }
+            Button("Cancel", role: .cancel) { confirming = nil }
+        }
+        .task(id: vehicle.entityId) { await loadPicture() }
+        .fileImporter(isPresented: $choosingPicture, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let allowed = url.startAccessingSecurityScopedResource()
+            defer { if allowed { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), let image = PlatformImage(data: data) {
+                CarPictures.save(data, for: vehicle.entityId)
+                picture = image
+            }
+        }
+    }
+
+    private func factView(_ title: String, _ value: String?, _ symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(title, systemImage: symbol)
+                .font(.caption)
+                .foregroundStyle(Theme.secondary)
+            Text(value ?? "–")
+                .font(.headline)
+                .foregroundStyle(Theme.text)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The picture chosen on this device, or else the hub's image of the car.
+    private func loadPicture() async {
+        if let data = CarPictures.load(vehicle.entityId), let image = PlatformImage(data: data) {
+            picture = image
+            return
+        }
+        guard let image = hub.siblings(of: vehicle).first(where: { $0.domain == "image" && $0.entityId.hasSuffix("_image") }),
+              let link = image["entity_picture"]?.string,
+              let parts = URLComponents(string: link) else { return }
+        if let data = try? await hub.restGet(parts.path, query: parts.queryItems ?? []) {
+            picture = PlatformImage(data: data)
+        }
+    }
+
+    private func pictureView(_ image: PlatformImage) -> Image {
+        #if os(macOS)
+        return Image(nsImage: image)
+        #else
+        return Image(uiImage: image)
+        #endif
+    }
+}
+
+/// Pictures of the cars chosen on this device, kept in Application Support.
+enum CarPictures {
+    private static var folder: URL? {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        let url = base.appendingPathComponent("Jarvis/CarPictures", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    static func save(_ data: Data, for id: String) {
+        guard let folder else { return }
+        try? data.write(to: folder.appendingPathComponent(id), options: .atomic)
+    }
+
+    static func load(_ id: String) -> Data? {
+        guard let folder else { return nil }
+        return try? Data(contentsOf: folder.appendingPathComponent(id))
+    }
+}
+
+
+extension CarPanel {
+    /// The hub only takes a lock or unlock for this car with its 4-digit
+    /// Mercedes PIN when no PIN is saved in the hub's MercedesME settings
+    /// (the lock then reports a code_format). Jarvis asks for it each time
+    /// and never stores it.
+    fileprivate func needsCode(_ lock: HubEntity) -> Bool {
+        if let format = lock["code_format"]?.string, !format.isEmpty { return true }
+        return false
+    }
+
+    @ViewBuilder
+    fileprivate func lockButton(_ title: String, _ symbol: String, lit: Bool, tint: Color, action: @escaping () -> Void) -> some View {
+        // Drawn by hand so it stays lit even when the Mac window is in the
+        // background (macOS greys out prominent buttons in inactive windows).
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.body.weight(lit ? .semibold : .regular))
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .foregroundStyle(lit ? Theme.ground : Theme.text)
+                .background(Capsule().fill(lit ? tint : Theme.raised))
+                .overlay(Capsule().strokeBorder(lit ? Color.clear : Theme.secondary.opacity(0.4), lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    fileprivate func press(_ action: String, _ lock: HubEntity) {
+        if needsCode(lock) {
+            carCode = ""
+            lockAction = action
+        } else {
+            Task { await hub.call("lock", action, entity: lock.entityId) }
+        }
+    }
+
+    @ViewBuilder
+    fileprivate func carCodeSheet(_ lock: HubEntity) -> some View {
+        VStack(spacing: 22) {
+            Text(lockAction == "unlock" ? "Unlock the car" : "Lock the car")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Theme.text)
+            Text("Enter the car's 4-digit Mercedes PIN.")
+                .foregroundStyle(Theme.secondary)
+            HStack(spacing: 14) {
+                ForEach(0..<4, id: \.self) { index in
+                    Circle()
+                        .fill(index < carCode.count ? Theme.accent : Color.clear)
+                        .overlay(Circle().stroke(Theme.secondary, lineWidth: 1.5))
+                        .frame(width: 16, height: 16)
+                }
+            }
+            Keypad(pin: Binding(get: { carCode }, set: { carCode = String($0.prefix(4)) }))
+            HStack(spacing: 14) {
+                Button("Cancel") { lockAction = nil; carCode = "" }
+                    .buttonStyle(.bordered)
+                Button(lockAction == "unlock" ? "Unlock" : "Lock") {
+                    let action = lockAction ?? "lock"
+                    let code = carCode
+                    lockAction = nil
+                    carCode = ""
+                    Task { await hub.call("lock", action, entity: lock.entityId, data: ["code": .string(code)]) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(carCode.count != 4)
+            }
+        }
+        .padding(28)
+        .presentationBackground(Theme.ground)
+    }
+}
