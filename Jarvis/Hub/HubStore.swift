@@ -652,6 +652,8 @@ final class HubStore {
         let at: Date
         /// The doorbell's camera, to watch live.
         let camera: String?
+        /// The myQ garage keypad has a doorbell of its own.
+        var atGarage = false
     }
 
     /// Set each time someone presses the doorbell, so the screen can jump to
@@ -670,7 +672,8 @@ final class HubStore {
         else { return }
         let device = deviceIds[entity.entityId]
         let camera = list("camera").first { device != nil && deviceIds[$0.entityId] == device } ?? doorbellCamera
-        doorbellRing = DoorbellRing(at: Date(), camera: camera?.entityId)
+        doorbellRing = DoorbellRing(at: Date(), camera: camera?.entityId,
+                                    atGarage: platforms[entity.entityId]?.localizedCaseInsensitiveContains("myq") == true)
     }
 
     // MARK: Sending

@@ -43,13 +43,39 @@ enum Garage {
         let devices = Set(named.compactMap { hub.deviceIds[$0.entityId] }).subtracting(doorDevices)
         let ids = Set(named.map(\.entityId))
         return parts.filter { entity in
-            guard ["sensor", "binary_sensor", "event"].contains(entity.domain) else { return false }
+            guard ["sensor", "binary_sensor", "event"].contains(entity.domain),
+                  !inner.contains(where: { entity.entityId.hasSuffix($0) }) else { return false }
             return ids.contains(entity.entityId) || hub.deviceIds[entity.entityId].map(devices.contains) == true
+        }
+    }
+
+    /// The connector's own workings (its video session), not news for the house.
+    private static let inner = ["_session_state", "_session_problem", "_streaming", "_video_transport",
+                                "_snapshot_time", "_battery_sample_time"]
+
+    /// The control that asks the keypad for its battery and power now.
+    static func keypadRefresh(_ hub: HubStore) -> HubEntity? {
+        parts(hub).first { $0.domain == "button" && $0.entityId.contains("keypad") && $0.entityId.contains("battery") }
+    }
+
+    /// "Battery" rather than "Garage Keypad Battery".
+    static func keypadLabel(_ entity: HubEntity) -> String {
+        if entity.domain == "event" { return "Doorbell last pressed" }
+        if entity.entityId.hasSuffix("_reported_power_state") { return "Power" }
+        guard let range = entity.name.range(of: "keypad ", options: .caseInsensitive) else { return entity.name }
+        return String(entity.name[range.upperBound...])
+    }
+
+    /// True when the hub reports a fault on the door itself.
+    static func hasFault(_ hub: HubStore, _ door: HubEntity) -> Bool {
+        hub.siblings(of: door).contains {
+            $0.domain == "binary_sensor" && $0["device_class"]?.string == "problem" && $0.state == "on"
         }
     }
 
     /// A reading in words, such as "82%", "Connected" or "5 minutes ago".
     static func text(_ entity: HubEntity) -> String {
+        if entity.domain == "event" && entity.state == "unknown" { return "None recorded" }
         if entity.isOffline { return "Not reporting" }
         let kind = entity["device_class"]?.string
         if entity.domain == "event" || kind == "timestamp" {
@@ -375,10 +401,15 @@ struct GarageScreen: View {
             ForEach(doors) { door in
                 Panel {
                     VStack(alignment: .leading, spacing: 14) {
-                        Label(door.name, systemImage: "door.garage.closed")
+                        Label(doors.count == 1 ? "Garage door" : door.name, systemImage: "door.garage.closed")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.heading)
                         GarageDoorControl(door: door)
+                        if Garage.hasFault(hub, door) {
+                            Label("The opener reports a fault. Check the myQ app.", systemImage: "exclamationmark.triangle.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.alert)
+                        }
                     }
                 }
             }
@@ -458,7 +489,7 @@ struct GarageKeypadPanel: View {
                 } else {
                     ForEach(readings) { reading in
                         HStack(alignment: .firstTextBaseline) {
-                            Text(reading.name).foregroundStyle(Theme.secondary)
+                            Text(Garage.keypadLabel(reading)).foregroundStyle(Theme.secondary)
                             Spacer(minLength: 12)
                             Text(Garage.text(reading))
                                 .fontWeight(.semibold)
@@ -467,6 +498,13 @@ struct GarageKeypadPanel: View {
                         }
                         .font(.subheadline)
                     }
+                }
+                if let refresh = Garage.keypadRefresh(hub), refresh.state != "unavailable" {
+                    Button("Refresh battery") {
+                        Task { await hub.call("button", "press", entity: refresh.entityId) }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(hub.status != .connected)
                 }
             }
         }
