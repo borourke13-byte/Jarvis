@@ -138,9 +138,11 @@ enum Cars {
 
     static let noLocation = "Location not available yet"
 
-    /// Remote commands the connector offers as buttons (horn, lights, and so on).
+    /// Remote commands the connector offers as buttons (horn, lights, and so
+    /// on). Its "Update Data" only makes the hub check again, which it does
+    /// every few minutes anyway, so that one is left out.
     static func commands(_ hub: HubStore, _ vehicle: HubEntity) -> [HubEntity] {
-        hub.siblings(of: vehicle).filter { $0.domain == "button" && $0.takesCommands }
+        hub.siblings(of: vehicle).filter { $0.domain == "button" && $0.takesCommands && !$0.entityId.hasSuffix("_update_data") }
             .sorted { $0.name < $1.name }
     }
 
@@ -151,6 +153,56 @@ enum Cars {
         return hub.siblings(of: vehicle).first {
             $0.domain == "switch" && $0.entityId.contains("engine") && $0.takesCommands
         }
+    }
+}
+
+/// The last lock or unlock Jarvis sent to a car that doesn't report its own
+/// locks (the Ram). Kept in a hub helper, so every device running Jarvis
+/// agrees. It's dropped once the car has been driven, or when a command's
+/// result isn't known.
+@MainActor
+enum CarLockMemory {
+    static let id = "input_text.jarvis_ram_doors"
+
+    private static func odometer(_ hub: HubStore, _ vehicle: HubEntity) -> String? {
+        guard let entity = Cars.part(hub, vehicle, "odometer"), !entity.isOffline else { return nil }
+        return entity.state
+    }
+
+    /// Held as "locked|<time>|<odometer>".
+    static func last(_ hub: HubStore, _ vehicle: HubEntity) -> (locked: Bool, at: Date)? {
+        guard Cars.platform(hub, vehicle) == "uconnect", let state = hub.entities[id]?.state else { return nil }
+        let parts = state.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, ["locked", "unlocked"].contains(parts[0]),
+              let at = HubDate.parse(parts[1]), parts[2] == odometer(hub, vehicle) else { return nil }
+        return (parts[0] == "locked", at)
+    }
+
+    /// Pass nil when it isn't known how a command ended.
+    static func remember(_ hub: HubStore, _ vehicle: HubEntity, locked: Bool?) async {
+        guard Cars.platform(hub, vehicle) == "uconnect" else { return }
+        if hub.entities[id] == nil {
+            guard locked != nil else { return }
+            _ = try? await hub.request([
+                "type": "input_text/create",
+                "name": "Jarvis Ram doors",
+                "icon": "mdi:car-door-lock",
+                "min": 0,
+                "max": 100,
+            ])
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        var value = ""
+        if let locked, let miles = odometer(hub, vehicle) {
+            value = "\(locked ? "locked" : "unlocked")|\(Date().formatted(.iso8601))|\(miles)"
+        }
+        _ = try? await hub.request([
+            "type": "call_service",
+            "domain": "input_text",
+            "service": "set_value",
+            "target": ["entity_id": .string(id)],
+            "service_data": ["value": .string(value)],
+        ])
     }
 }
 
@@ -586,7 +638,11 @@ struct CarPanel: View {
                 if let lock {
                     // The button matching the car's current state is lit and
                     // says so: green "Locked", or amber "Unlocked".
-                    let current = Cars.lockStatus(hub, vehicle)?.locked
+                    // A car that doesn't report its locks shows the last
+                    // command Jarvis sent, and says that's what it is.
+                    let reported = Cars.lockStatus(hub, vehicle)?.locked
+                    let remembered = reported == nil ? CarLockMemory.last(hub, vehicle) : nil
+                    let current = reported ?? remembered?.locked
                     HStack(spacing: 12) {
                         lockButton(current == true ? "Locked" : "Lock", "lock.fill", lit: current == true, tint: Theme.good) { press("lock", lock) }
                         lockButton(current == false ? "Unlocked" : "Unlock", "lock.open.fill", lit: current == false, tint: Theme.warm) { press("unlock", lock) }
@@ -595,6 +651,12 @@ struct CarPanel: View {
                     .opacity(lock.takesCommands && sending == nil ? 1 : 0.5)
                     .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
                         carCodeSheet(lock)
+                    }
+                    if let remembered {
+                        Text("\(remembered.locked ? "Locked" : "Unlocked") from Jarvis \(remembered.at.relativeText). The \(name) doesn't report its locks, so Jarvis can't see the key fob or doors being used.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 if engine != nil {
@@ -769,6 +831,9 @@ extension CarPanel {
         outcome = nil
         Task {
             let problem = await hub.call(domain, service, entity: entity.entityId, data: data)
+            if domain == "lock", Cars.lockStatus(hub, vehicle) == nil {
+                await CarLockMemory.remember(hub, vehicle, locked: problem == nil ? service == "lock" : nil)
+            }
             sending = nil
             let time = Date().formatted(date: .omitted, time: .shortened)
             if let problem {
