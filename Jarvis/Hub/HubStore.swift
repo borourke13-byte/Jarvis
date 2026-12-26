@@ -578,7 +578,7 @@ final class HubStore {
         let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
             let platform = platforms[entity.entityId] ?? "?"
             // Car, weather (NWS) and myQ readings also get their value, to check how Jarvis shows them.
-            let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor"].contains(entity.domain)
+            let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor", "lock", "button", "switch"].contains(entity.domain)
                 && !entity.entityId.hasSuffix("_car")) || entity.domain == "media_player"
                 || platform.localizedCaseInsensitiveContains("myq")
             // TVs and speakers also get their input and device, to sort out duplicates.
@@ -734,7 +734,9 @@ final class HubStore {
     }
 
     /// Ask the hub to do something, such as turning on a light.
-    func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async {
+    /// Returns what went wrong, or nil when the hub carried it out.
+    @discardableResult
+    func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async -> String? {
         do {
             try await request([
                 "type": "call_service",
@@ -743,8 +745,11 @@ final class HubStore {
                 "target": ["entity_id": .string(entity)],
                 "service_data": .object(data),
             ])
+            return nil
         } catch {
-            lastReply = "That didn't work: \(Self.describe(error))"
+            let problem = Self.describe(error)
+            lastReply = "That didn't work: \(problem)"
+            return problem
         }
     }
 

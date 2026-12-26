@@ -140,8 +140,17 @@ enum Cars {
 
     /// Remote commands the connector offers as buttons (horn, lights, and so on).
     static func commands(_ hub: HubStore, _ vehicle: HubEntity) -> [HubEntity] {
-        hub.siblings(of: vehicle).filter { $0.domain == "button" && !$0.isOffline }
+        hub.siblings(of: vehicle).filter { $0.domain == "button" && $0.takesCommands }
             .sorted { $0.name < $1.name }
+    }
+
+    /// Remote start, when the connector offers it: the Ram's is a switch
+    /// named Engine, on to start and off to stop.
+    static func engine(_ hub: HubStore, _ vehicle: HubEntity) -> HubEntity? {
+        guard platform(hub, vehicle) == "uconnect" else { return nil }
+        return hub.siblings(of: vehicle).first {
+            $0.domain == "switch" && $0.entityId.contains("engine") && $0.takesCommands
+        }
     }
 }
 
@@ -472,6 +481,12 @@ struct CarPanel: View {
     /// "lock" or "unlock" while the car's 4-digit PIN is being asked for.
     @State private var lockAction: String?
     @State private var carCode = ""
+    /// The engine action being confirmed: true to start, false to stop.
+    @State private var engineStart: Bool?
+    /// What was just sent ("Lock"), until the hub answers. A car can take a
+    /// minute to report back.
+    @State private var sending: String?
+    @State private var outcome: (text: String, failed: Bool)?
 
     private func reading(_ suffixes: String...) -> String? {
         let siblings = [vehicle] + hub.siblings(of: vehicle)
@@ -489,6 +504,7 @@ struct CarPanel: View {
         let lock = Cars.lock(hub, vehicle)
         let lockStatus = Cars.lockStatus(hub, vehicle)
         let commands = Cars.commands(hub, vehicle)
+        let engine = Cars.engine(hub, vehicle)
         let facts: [(String, String?, String)] = [
             ("Fuel", reading("fuel_remaining", "fuel_level"), "fuelpump.fill"),
             ("Range", reading("driving_range", "range_liquid"), "road.lanes"),
@@ -575,10 +591,26 @@ struct CarPanel: View {
                         lockButton(current == true ? "Locked" : "Lock", "lock.fill", lit: current == true, tint: Theme.good) { press("lock", lock) }
                         lockButton(current == false ? "Unlocked" : "Unlock", "lock.open.fill", lit: current == false, tint: Theme.warm) { press("unlock", lock) }
                     }
-                    .disabled(lock.isOffline)
+                    .disabled(!lock.takesCommands || sending != nil)
+                    .opacity(lock.takesCommands && sending == nil ? 1 : 0.5)
                     .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
                         carCodeSheet(lock)
                     }
+                }
+                if engine != nil {
+                    // The car may not report whether it's running, so both
+                    // are offered unless it does.
+                    let running = engine.flatMap { $0.isOffline ? nil : $0.state == "on" }
+                    HStack(spacing: 12) {
+                        if running != true {
+                            lockButton("Start engine", "power", lit: false, tint: Theme.good) { engineStart = true }
+                        }
+                        if running != false {
+                            lockButton("Stop engine", "stop.fill", lit: false, tint: Theme.warm) { engineStart = false }
+                        }
+                    }
+                    .disabled(sending != nil)
+                    .opacity(sending == nil ? 1 : 0.5)
                 }
                 if !commands.isEmpty {
                     HStack(spacing: 12) {
@@ -587,10 +619,24 @@ struct CarPanel: View {
                                 confirming = command
                             }
                             .buttonStyle(.bordered)
+                            .disabled(sending != nil)
                         }
                     }
                 }
-                if lock == nil && commands.isEmpty {
+                if let sending {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("\(sending) sent. Waiting for the \(name) to answer, which can take a minute…")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondary)
+                } else if let outcome {
+                    Text(outcome.text)
+                        .font(.footnote)
+                        .foregroundStyle(outcome.failed ? Theme.alert : Theme.good)
+                        .textSelection(.enabled)
+                }
+                if lock == nil && engine == nil && commands.isEmpty {
                     Text("Lock, unlock and other remote controls aren't offered by the hub for this car yet, so this is view only.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
@@ -602,11 +648,24 @@ struct CarPanel: View {
                             titleVisibility: .visible) {
             Button("Send") {
                 if let command = confirming {
-                    Task { await hub.call("button", "press", entity: command.entityId) }
+                    send(Cars.partName(hub, vehicle, command), "button", "press", command)
                 }
                 confirming = nil
             }
             Button("Cancel", role: .cancel) { confirming = nil }
+        }
+        .confirmationDialog(engineStart == false ? "Stop the \(name)'s engine?" : "Start the \(name)'s engine?",
+                            isPresented: Binding(get: { engineStart != nil }, set: { if !$0 { engineStart = nil } }),
+                            titleVisibility: .visible) {
+            Button(engineStart == false ? "Stop engine" : "Start engine") {
+                if let engine, let start = engineStart {
+                    send(start ? "Start" : "Stop", "switch", start ? "turn_on" : "turn_off", engine)
+                }
+                engineStart = nil
+            }
+            Button("Cancel", role: .cancel) { engineStart = nil }
+        } message: {
+            if engineStart != false { Text("Never start it in a closed garage: the exhaust is deadly.") }
         }
         .task(id: vehicle.entityId) { await loadPicture() }
         .fileImporter(isPresented: $choosingPicture, allowedContentTypes: [.image]) { result in
@@ -703,12 +762,29 @@ extension CarPanel {
         .buttonStyle(.plain)
     }
 
+    /// Sends a command and says on the car's own panel how it went.
+    fileprivate func send(_ title: String, _ domain: String, _ service: String, _ entity: HubEntity, data: [String: JSONValue] = [:]) {
+        guard sending == nil else { return }
+        sending = title
+        outcome = nil
+        Task {
+            let problem = await hub.call(domain, service, entity: entity.entityId, data: data)
+            sending = nil
+            let time = Date().formatted(date: .omitted, time: .shortened)
+            if let problem {
+                outcome = ("\(title) didn't work (\(time)): \(problem)", true)
+            } else {
+                outcome = ("\(title) went through at \(time).", false)
+            }
+        }
+    }
+
     fileprivate func press(_ action: String, _ lock: HubEntity) {
         if needsCode(lock) {
             carCode = ""
             lockAction = action
         } else {
-            Task { await hub.call("lock", action, entity: lock.entityId) }
+            send(action.capitalized, "lock", action, lock)
         }
     }
 
@@ -737,7 +813,7 @@ extension CarPanel {
                     let code = carCode
                     lockAction = nil
                     carCode = ""
-                    Task { await hub.call("lock", action, entity: lock.entityId, data: ["code": .string(code)]) }
+                    send(action.capitalized, "lock", action, lock, data: ["code": .string(code)])
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(carCode.count != 4)
