@@ -232,6 +232,10 @@ struct PetsTile: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
+                        if Halo.present(hub) {
+                            // Thin line between the two collars (Brian, 2026-12-27).
+                            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).padding(.vertical, 3)
+                        }
                         Text("Fi: " + [activity?.lowercased(), steps.map { "\(Int($0).formatted()) steps" }, battery.map { "\(Int($0))%" }]
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
