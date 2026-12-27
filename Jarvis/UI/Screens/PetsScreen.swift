@@ -227,7 +227,8 @@ struct PetsTile: View {
                                        .compactMap { $0 }.joined(separator: " · ")))
                             Text("Halo: \(line)")
                                 .font(.caption)
-                                .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.good)
+                                // Same grey as the Fi line when all is well (Brian); red only for an alert.
+                                .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
