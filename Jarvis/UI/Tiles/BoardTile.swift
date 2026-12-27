@@ -93,6 +93,7 @@ struct BoardTile: View {
         case .cars: GarageTile()
         case .family: FamilyTile()
         case .vacuum: VacuumTile()
+        case .pets: PetsTile()
         }
     }
 }
@@ -119,6 +120,9 @@ enum TileStatus {
             return hub.list("alarm_control_panel").first?.state == "triggered" ? Theme.alert : nil
         case .cars:
             return Garage.glow(hub)
+        case .pets:
+            guard let robot = Pets.litterRobot(hub) else { return nil }
+            return Pets.robotNeedsAttention(hub, robot) ? Theme.alert : nil
         case .vacuum:
             guard let vacuum = Vacuum.device(hub) else { return nil }
             if Vacuum.problem(hub, vacuum) != nil { return Theme.alert }

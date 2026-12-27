@@ -1,0 +1,272 @@
+import SwiftUI
+
+/// Pets (Brian, 2026-12-27): Benji's Fi collar, the Whisker Litter-Robot 4,
+/// and the Halo collar once it's on the hub. Status only, except the collar
+/// light; Fi's Lost Mode and the Litter-Robot's settings are never changed here.
+@MainActor
+enum Pets {
+    static func collars(_ hub: HubStore) -> [HubEntity] { FamilyList.pets(hub) }
+
+    static func part(_ hub: HubStore, _ pet: HubEntity, domain: String = "sensor", _ suffix: String) -> HubEntity? {
+        hub.siblings(of: pet).first { $0.domain == domain && $0.entityId.hasSuffix(suffix) && !$0.isOffline }
+    }
+
+    static func number(_ entity: HubEntity?) -> Double? { entity.flatMap { Double($0.state) } }
+
+    static func litterRobot(_ hub: HubStore) -> HubEntity? { hub.list(platform: "litterrobot", domain: "vacuum").first }
+
+    static func robotPart(_ hub: HubStore, _ robot: HubEntity, domain: String = "sensor", _ suffix: String) -> HubEntity? {
+        hub.list(platform: "litterrobot", domain: domain).first { $0.entityId.hasSuffix(suffix) && !$0.isOffline }
+    }
+
+    /// The Litter-Robot's status code in words (pylitterbot's LitterBoxStatus).
+    static let robotStatus: [String: String] = [
+        "br": "Bonnet removed", "ccc": "Clean cycle complete", "ccp": "Cleaning", "cd": "Cat detected",
+        "csf": "Cat sensor fault", "csi": "Cat sensor interrupted", "cst": "Cat sensor timing",
+        "df1": "Drawer almost full, 2 cycles left", "df2": "Drawer almost full, 1 cycle left", "dfs": "Drawer full",
+        "dhf": "Dump and home position fault", "dpf": "Dump position fault", "ec": "Emptying",
+        "hpf": "Home position fault", "off": "Off", "offline": "Offline", "otf": "Over torque fault",
+        "p": "Clean cycle paused", "pd": "Pinch detected", "pwrd": "Powering down", "pwru": "Powering up",
+        "rdy": "Ready", "scf": "Cat sensor fault at startup", "sdf": "Drawer full at startup", "spf": "Pinch detected at startup",
+    ]
+
+    static func robotStatusText(_ hub: HubStore, _ robot: HubEntity) -> String {
+        if robot.isOffline { return "Offline" }
+        if let code = robotPart(hub, robot, "_status_code")?.state, let text = robotStatus[code.lowercased()] { return text }
+        return robot.state.capitalized
+    }
+
+    /// Needs emptying or attention: anything but ready, cleaning or a cat visit.
+    static func robotNeedsAttention(_ hub: HubStore, _ robot: HubEntity) -> Bool {
+        guard let code = robotPart(hub, robot, "_status_code")?.state.lowercased() else { return robot.state.lowercased() == "error" }
+        return !["rdy", "ccc", "ccp", "cd", "ec", "p", "pwru", "pwrd"].contains(code)
+    }
+
+    /// The cat's profile (its weight, visits and photo) from the Litter-Robot connector.
+    static func catPart(_ hub: HubStore, domain: String, _ suffix: String) -> HubEntity? {
+        hub.list(platform: "litterrobot", domain: domain).first {
+            !$0.entityId.contains("litter_robot") && $0.entityId.hasSuffix(suffix) && !$0.isOffline
+        }
+    }
+
+    static func halo(_ hub: HubStore) -> [HubEntity] {
+        hub.entities.values.filter { entity in
+            let platform = hub.platforms[entity.entityId] ?? ""
+            return platform.contains("halo") && entity.domain != "update"
+        }
+    }
+
+    static func hours(_ minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        return total >= 60 ? "\(total / 60) h \(total % 60) min" : "\(total) min"
+    }
+}
+
+/// A picture from a hub image entity (the cat's photo).
+struct HubImage: View {
+    @Environment(HubStore.self) private var hub
+    let image: HubEntity
+    @State private var picture: PlatformImage?
+
+    var body: some View {
+        Group {
+            if let picture {
+                #if os(macOS)
+                Image(nsImage: picture).resizable().scaledToFill()
+                #else
+                Image(uiImage: picture).resizable().scaledToFill()
+                #endif
+            } else {
+                Theme.raised
+            }
+        }
+        .task(id: image.state) {
+            guard let link = image["entity_picture"]?.string, let parts = URLComponents(string: link),
+                  let data = try? await hub.restGet(parts.path, query: parts.queryItems ?? []) else { return }
+            picture = PlatformImage(data: data)
+        }
+    }
+}
+
+struct PetsTile: View {
+    @Environment(HubStore.self) private var hub
+
+    var body: some View {
+        let collars = Pets.collars(hub)
+        let robot = Pets.litterRobot(hub)
+        if collars.isEmpty && robot == nil {
+            QuietTile(text: "No pet devices on the hub yet")
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(collars) { pet in
+                    let activity = Pets.part(hub, pet, "_activity_type")?.state
+                    let steps = Pets.number(Pets.part(hub, pet, "_daily_steps"))
+                    let battery = Pets.number(Pets.part(hub, pet, "_battery_level"))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(FamilyList.petName(pet), systemImage: "pawprint.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.text)
+                        Text([activity?.capitalized, steps.map { "\(Int($0)) steps" }, battery.map { "collar \(Int($0))%" }]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                if let robot {
+                    let attention = Pets.robotNeedsAttention(hub, robot)
+                    let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Litter-Robot", systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(attention ? Theme.alert : Theme.text)
+                        Text([Pets.robotStatusText(hub, robot), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(attention ? Theme.alert : Theme.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+struct PetsScreen: View {
+    @Environment(HubStore.self) private var hub
+
+    var body: some View {
+        ForEach(Pets.collars(hub)) { pet in
+            collarPanel(pet)
+        }
+        if let robot = Pets.litterRobot(hub) {
+            robotPanel(robot)
+        }
+        if Pets.halo(hub).isEmpty {
+            NotConnectedNote(title: "Halo collar isn't on the hub yet",
+                             detail: "It will show here once the Halo connector signs in.")
+        } else {
+            SectionTitle(text: "Halo collar")
+            Panel {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Pets.halo(hub).sorted { $0.name < $1.name }) { entity in
+                        fact(entity.name, entity.state + ((entity["unit_of_measurement"]?.string).map { " \($0)" } ?? ""))
+                    }
+                }
+            }
+        }
+    }
+
+    private func collarPanel(_ pet: HubEntity) -> some View {
+        let steps = Pets.number(Pets.part(hub, pet, "_daily_steps"))
+        let goal = Pets.part(hub, pet, "_daily_steps")?["step_goal"]?.double
+        let battery = Pets.number(Pets.part(hub, pet, "_battery_level"))
+        let charging = Pets.part(hub, pet, domain: "binary_sensor", "_battery_charging")?.state == "on"
+        let place = Pets.part(hub, pet, "_current_place_name")?.state
+        let lost = Pets.part(hub, pet, domain: "select", "_lost_mode")?.state
+        let light = Pets.part(hub, pet, domain: "light", "_collar_light")
+        return VStack(alignment: .leading, spacing: Theme.gap) {
+            SectionTitle(text: "\(FamilyList.petName(pet)) · Fi collar")
+            Panel(padding: 20) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        Image(systemName: "pawprint.fill").font(.system(size: 34)).foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text((Pets.part(hub, pet, "_activity_type")?.state ?? "–").capitalized)
+                                .font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
+                            Text(place.flatMap { ["unknown", "unavailable"].contains($0) ? nil : $0 }
+                                 ?? (pet.state == "home" ? "Home" : "Away from home"))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        Spacer()
+                        if lost == "Lost" {
+                            Text("LOST MODE").font(.caption.weight(.bold)).padding(6)
+                                .background(Theme.alert.opacity(0.25), in: Capsule()).foregroundStyle(Theme.alert)
+                        }
+                    }
+                    if let steps {
+                        if let goal, goal > 0 {
+                            ProgressView(value: min(steps, goal), total: goal).tint(Theme.good)
+                        }
+                        fact("Steps today", "\(Int(steps))" + (goal.map { " of \(Int($0))" } ?? ""))
+                    }
+                    if let distance = Pets.number(Pets.part(hub, pet, "_daily_distance")) {
+                        fact("Distance today", String(format: "%.1f mi", distance))
+                    }
+                    if let sleep = Pets.number(Pets.part(hub, pet, "_daily_sleep")) { fact("Sleep", Pets.hours(sleep)) }
+                    if let nap = Pets.number(Pets.part(hub, pet, "_daily_nap")) { fact("Naps", Pets.hours(nap)) }
+                    if let walk = Pets.part(hub, pet, "_last_completed_walk"), let date = HubDate.parse(walk.state) {
+                        fact("Last walk", date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    if let battery { fact("Collar battery", "\(Int(battery))%\(charging ? ", charging" : "")") }
+                    if let link = Pets.part(hub, pet, "_connected_to")?.state { fact("Connected to", link.capitalized) }
+                    if let light {
+                        let on = light.state == "on"
+                        Button {
+                            Task { await hub.call("light", "toggle", entity: light.entityId) }
+                        } label: {
+                            Label(on ? "Collar light on" : "Collar light off", systemImage: on ? "lightbulb.fill" : "lightbulb")
+                                .padding(.horizontal, 14).frame(height: 40)
+                                .background(on ? Theme.warm.opacity(0.25) : Theme.raised, in: Capsule())
+                                .foregroundStyle(on ? Theme.warm : Theme.text)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func robotPanel(_ robot: HubEntity) -> some View {
+        let attention = Pets.robotNeedsAttention(hub, robot)
+        let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
+        let litter = Pets.number(Pets.robotPart(hub, robot, "_litter_level"))
+        let lastWeight = Pets.number(Pets.robotPart(hub, robot, "_pet_weight"))
+        let catWeight = Pets.number(Pets.catPart(hub, domain: "sensor", "_weight"))
+        let visits = Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today"))
+        let photo = Pets.catPart(hub, domain: "image", "")
+        let laserDirty = Pets.robotPart(hub, robot, domain: "binary_sensor", "_laser_dirty")?.state == "on"
+        return VStack(alignment: .leading, spacing: Theme.gap) {
+            SectionTitle(text: "Litter-Robot 4")
+            Panel(padding: 20) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        if let photo {
+                            HubImage(image: photo).frame(width: 56, height: 56).clipShape(Circle())
+                        } else {
+                            Image(systemName: "cat.fill").font(.system(size: 34)).foregroundStyle(Theme.accent)
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(Pets.robotStatusText(hub, robot))
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(attention ? Theme.alert : Theme.text)
+                            if let visits { Text("\(Int(visits)) visits today").foregroundStyle(Theme.secondary) }
+                        }
+                    }
+                    if let drawer {
+                        ProgressView(value: min(drawer, 100), total: 100).tint(drawer >= 90 ? Theme.alert : Theme.accent)
+                        fact("Waste drawer", "\(Int(drawer))% full")
+                    }
+                    if let litter { fact("Litter level", "\(Int(litter))%") }
+                    if let lastWeight { fact("Weight at last visit", String(format: "%.1f lb", lastWeight)) }
+                    if let catWeight { fact("Cat's profile weight", String(format: "%.1f lb", catWeight)) }
+                    if laserDirty { Label("The sensor laser needs cleaning", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert) }
+                    if let seen = Pets.robotPart(hub, robot, "_last_seen"), let date = HubDate.parse(seen.state) {
+                        fact("Last heard from", date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
+            }
+        }
+    }
+
+    private func fact(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Theme.secondary)
+            Spacer()
+            Text(value).foregroundStyle(Theme.text)
+        }
+        .font(.subheadline)
+    }
+}

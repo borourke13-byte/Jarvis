@@ -36,6 +36,7 @@ struct AreaScreen: View {
         case .cars: GarageScreen()
         case .family: FamilyScreen()
         case .vacuum: VacuumScreen()
+        case .pets: PetsScreen()
         }
     }
 }
