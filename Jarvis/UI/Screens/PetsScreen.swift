@@ -86,19 +86,46 @@ enum Pets {
     /// row count as one. Returns the newest first.
     static func catWeighIns(_ hub: HubStore) async -> [Double] {
         guard let sensor = catPart(hub, domain: "sensor", "_weight") else { return [] }
-        let start = Date().addingTimeInterval(-90 * 24 * 3600).ISO8601Format()
-        guard let data = try? await hub.restGet("api/history/period/\(start)", query: [
-            URLQueryItem(name: "filter_entity_id", value: sensor.entityId),
-            URLQueryItem(name: "minimal_response", value: nil),
-            URLQueryItem(name: "no_attributes", value: nil),
-        ]), let json = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let rows = json.array?.first?.array else { return [] }
-        var values: [Double] = []
-        for row in rows {
-            guard let text = row["state"]?.string, let value = Double(text), value > 0 else { continue }
-            if values.last != value { values.append(value) }
+        var report = "weight-history \(Date().ISO8601Format())\n"
+        let values = await history(hub, sensor.entityId, report: &report)
+        // Temporary check (2026-12-27): also the robot's per-visit reading, for comparison.
+        if let robot = litterRobot(hub), let visit = robotPart(hub, robot, "_pet_weight") {
+            _ = await history(hub, visit.entityId, report: &report)
         }
-        return Array(values.suffix(2).reversed())
+        writeWeightCheck(report)
+        return Array(values.suffix(2).map(\.value).reversed())
+    }
+
+    /// Distinct numeric values of a sensor over 90 days, oldest first.
+    private static func history(_ hub: HubStore, _ entityId: String, report: inout String) async -> [(value: Double, at: String)] {
+        let start = Date().addingTimeInterval(-90 * 24 * 3600).ISO8601Format()
+        do {
+            let data = try await hub.restGet("api/history/period/\(start)", query: [
+                URLQueryItem(name: "filter_entity_id", value: entityId),
+                URLQueryItem(name: "minimal_response", value: nil),
+                URLQueryItem(name: "no_attributes", value: nil),
+            ])
+            let json = try JSONDecoder().decode(JSONValue.self, from: data)
+            let rows = json.array?.first?.array ?? []
+            var values: [(value: Double, at: String)] = []
+            for row in rows {
+                guard let text = row["state"]?.string, let value = Double(text), value > 0 else { continue }
+                if values.last?.value != value { values.append((value, row["last_changed"]?.string ?? "?")) }
+            }
+            report += "\(entityId): rows=\(rows.count) distinct=\(values.count)\n"
+            for item in values.suffix(10) { report += "  \(item.at)  \(item.value)\n" }
+            return values
+        } catch {
+            report += "\(entityId): FAILED \(HubStore.describe(error))\n"
+            return []
+        }
+    }
+
+    private static func writeWeightCheck(_ note: String) {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? note.write(to: folder.appendingPathComponent("weight-history-check.txt"), atomically: true, encoding: .utf8)
     }
 
     /// The cat's profile (its weight, visits and photo) from the Litter-Robot connector.
