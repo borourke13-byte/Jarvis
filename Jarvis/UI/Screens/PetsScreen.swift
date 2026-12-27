@@ -356,7 +356,7 @@ struct PetsTile: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(attention ? Theme.alert : Theme.text)
             }
-            (Self.source("Litter-Robot") + Text(Self.capitalized([Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))))
+            (Self.source("Litter Robot") + Text(Self.capitalized([Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))))
                 .font(.caption)
                 .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                 .lineLimit(2)
@@ -551,7 +551,7 @@ struct PetsScreen: View {
         let laserDirty = Pets.robotPart(hub, robot, domain: "binary_sensor", "_laser_dirty")?.state == "on"
         return VStack(alignment: .leading, spacing: Theme.gap) {
             Text(Pets.catName).font(.title2.weight(.bold)).foregroundStyle(Theme.text).padding(.top, 8)
-            SectionTitle(text: "From the Litter-Robot 4")
+            SectionTitle(text: "From the Litter Robot 4")
             Panel(padding: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
