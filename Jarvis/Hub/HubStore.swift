@@ -546,8 +546,40 @@ final class HubStore {
         entityCategories = categoryMap
         hiddenEntities = hidden
         writeTrackerCheck()
+        await writeMediaDeviceCheck()
         await ensureICloudKeepAlive()
         await loadCameraCapabilities()
+    }
+
+    /// Temporary: the registry devices behind each TV and speaker (maker,
+    /// model, name, area, connections; no tokens) in Application Support/
+    /// Jarvis/media-devices.txt, to tell which TV is which.
+    private func writeMediaDeviceCheck() async {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+              let registry = try? await request(["type": "config/device_registry/list"]) else { return }
+        let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+        func text(_ value: JSONValue?) -> String {
+            guard let value else { return "-" }
+            if let string = value.string { return string }
+            if let int = value.int { return String(int) }
+            if let array = value.array { return "[" + array.map { text($0) }.joined(separator: "; ") + "]" }
+            return "?"
+        }
+        let devices = Dictionary((registry.array ?? []).compactMap { item in item["id"]?.string.map { ($0, item) } },
+                                 uniquingKeysWith: { first, _ in first })
+        var lines: [String] = []
+        for player in list("media_player").sorted(by: { $0.entityId < $1.entityId }) {
+            let id = deviceIds[player.entityId]
+            let sharing = id.map { device in entities.values.filter { deviceIds[$0.entityId] == device && $0.entityId != player.entityId }.map(\.entityId).sorted() } ?? []
+            var line = "\(player.entityId) | platform=\(platforms[player.entityId] ?? "?") | state=\(player.state) | supported_features=\(text(player["supported_features"])) | restored=\(text(player["restored"])) | device=\(id ?? "-") | same device: \(sharing.joined(separator: ","))"
+            if let id, let device = devices[id] {
+                for key in ["name", "name_by_user", "manufacturer", "model", "model_id", "sw_version", "hw_version", "area_id", "entry_type", "disabled_by", "via_device_id", "connections", "identifiers", "config_entries"] {
+                    line += " | \(key)=\(text(device[key]))"
+                }
+            }
+            lines.append(line)
+        }
+        try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("media-devices.txt"), atomically: true, encoding: .utf8)
     }
 
     /// Temporary: lists the location trackers the hub reports (names and
