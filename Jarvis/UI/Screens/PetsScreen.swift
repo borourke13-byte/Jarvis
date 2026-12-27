@@ -30,15 +30,42 @@ enum Pets {
         "rdy": "Ready", "scf": "Cat sensor fault at startup", "sdf": "Drawer full at startup", "spf": "Pinch detected at startup",
     ]
 
+    static let drawerCodes: Set<String> = ["df1", "df2", "dfs", "sdf"]
+    /// Brian, 2026-12-27: the drawer counts as full only from 90% on the gauge.
+    static let fullAt: Double = 90
+
+    static func drawer(_ hub: HubStore, _ robot: HubEntity) -> Double? {
+        number(robotPart(hub, robot, "_waste_drawer"))
+    }
+
+    static func code(_ hub: HubStore, _ robot: HubEntity) -> String? {
+        robotPart(hub, robot, "_status_code")?.state.lowercased()
+    }
+
+    /// The robot's own drawer sensor says full but the gauge is under 90%.
+    static func drawerSensorEarly(_ hub: HubStore, _ robot: HubEntity) -> Bool {
+        guard let code = code(hub, robot), drawerCodes.contains(code), let drawer = drawer(hub, robot) else { return false }
+        return drawer < fullAt
+    }
+
     static func robotStatusText(_ hub: HubStore, _ robot: HubEntity) -> String {
         if robot.isOffline { return "Offline" }
-        if let code = robotPart(hub, robot, "_status_code")?.state, let text = robotStatus[code.lowercased()] { return text }
+        if drawerSensorEarly(hub, robot) { return "Ready" }
+        let current = code(hub, robot)
+        if let drawer = drawer(hub, robot), drawer >= fullAt,
+           current == nil || current == "rdy" || drawerCodes.contains(current ?? "") {
+            return "Drawer full"
+        }
+        if let code = code(hub, robot), let text = robotStatus[code] { return text }
         return robot.state.capitalized
     }
 
-    /// Needs emptying or attention: anything but ready, cleaning or a cat visit.
+    /// Needs emptying or attention: a fault, or the drawer at 90% or more.
+    /// The robot's drawer sensor reading full below 90% is not counted.
     static func robotNeedsAttention(_ hub: HubStore, _ robot: HubEntity) -> Bool {
-        guard let code = robotPart(hub, robot, "_status_code")?.state.lowercased() else { return robot.state.lowercased() == "error" }
+        if let drawer = drawer(hub, robot), drawer >= fullAt { return true }
+        guard let code = code(hub, robot) else { return robot.state.lowercased() == "error" && !drawerSensorEarly(hub, robot) }
+        if drawerCodes.contains(code) { return false }
         return !["rdy", "ccc", "ccp", "cd", "ec", "p", "pwru", "pwrd"].contains(code)
     }
 
@@ -377,8 +404,14 @@ struct PetsScreen: View {
                         }
                     }
                     if let drawer {
-                        ProgressView(value: min(drawer, 100), total: 100).tint(drawer >= 90 ? Theme.alert : Theme.accent)
+                        ProgressView(value: min(drawer, 100), total: 100).tint(drawer >= Pets.fullAt ? Theme.alert : Theme.accent)
                         fact("Waste drawer", "\(Int(drawer))% full")
+                    }
+                    if Pets.drawerSensorEarly(hub, robot) {
+                        Label("The robot's own drawer sensor reads full, so it may hold off cleaning until the drawer is emptied.",
+                              systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.warm)
                     }
                     if let litter { fact("Litter level", "\(Int(litter))%") }
                     if let lastWeight { fact("Weight at last visit", String(format: "%.1f lb", lastWeight)) }
