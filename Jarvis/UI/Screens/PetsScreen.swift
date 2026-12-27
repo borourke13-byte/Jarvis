@@ -80,6 +80,27 @@ enum Pets {
     /// The cat's name, shown like Benji's (Brian, 2026-12-27).
     static let catName = "Gato"
 
+    /// Gato's two latest weigh-ins from the hub's history of the cat-profile
+    /// weight sensor (the Litter-Robot's reading matched to Gato). The hub
+    /// records a reading only when it changes, so two equal weigh-ins in a
+    /// row count as one. Returns the newest first.
+    static func catWeighIns(_ hub: HubStore) async -> [Double] {
+        guard let sensor = catPart(hub, domain: "sensor", "_weight") else { return [] }
+        let start = Date().addingTimeInterval(-90 * 24 * 3600).ISO8601Format()
+        guard let data = try? await hub.restGet("api/history/period/\(start)", query: [
+            URLQueryItem(name: "filter_entity_id", value: sensor.entityId),
+            URLQueryItem(name: "minimal_response", value: nil),
+            URLQueryItem(name: "no_attributes", value: nil),
+        ]), let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let rows = json.array?.first?.array else { return [] }
+        var values: [Double] = []
+        for row in rows {
+            guard let text = row["state"]?.string, let value = Double(text), value > 0 else { continue }
+            if values.last != value { values.append(value) }
+        }
+        return Array(values.suffix(2).reversed())
+    }
+
     /// The cat's profile (its weight, visits and photo) from the Litter-Robot connector.
     static func catPart(_ hub: HubStore, domain: String, _ suffix: String) -> HubEntity? {
         hub.list(platform: "litterrobot", domain: domain).first {
@@ -182,6 +203,7 @@ struct HubImage: View {
 
 struct PetsTile: View {
     @Environment(HubStore.self) private var hub
+    @State private var weighIns: [Double] = []
 
     var body: some View {
         let collars = Pets.collars(hub)
@@ -232,8 +254,7 @@ struct PetsTile: View {
                                 .font(.caption)
                                 // Same grey as the Fi line when all is well (Brian); red only for an alert.
                                 .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.secondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .lineLimit(2)
                         }
                         if Halo.present(hub) {
                             // A bit of space between the two collars (Brian, 2026-12-27).
@@ -243,8 +264,7 @@ struct PetsTile: View {
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(Theme.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .lineLimit(2)
                         if Halo.breached(hub) {
                             CallHomeButton(compact: true).padding(.top, 4)
                         }
@@ -261,8 +281,19 @@ struct PetsTile: View {
                         Text("Litter-Robot: " + [Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .lineLimit(2)
+                        // Gato's last weigh-in and the change from the one before (Brian, 2026-12-27).
+                        if let latest = weighIns.first ?? Pets.number(Pets.catPart(hub, domain: "sensor", "_weight")) {
+                            let change = weighIns.count == 2 ? latest - weighIns[1] : nil
+                            Text("Weight: " + String(format: "%.1f lb", latest)
+                                 + (change.map { $0 == 0 ? " · no change" : String(format: " · %@%.1f lb since last", $0 > 0 ? "+" : "−", abs($0)) } ?? ""))
+                                .font(.caption)
+                                .foregroundStyle(Theme.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    .task(id: Pets.catPart(hub, domain: "sensor", "_weight")?.state) {
+                        weighIns = await Pets.catWeighIns(hub)
                     }
                 }
                 Spacer(minLength: 0)
