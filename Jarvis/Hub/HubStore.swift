@@ -81,6 +81,9 @@ final class HubStore {
     private(set) var entityCategories: [String: String] = [:]
     /// Entities hidden or turned off in the hub's own settings.
     private(set) var hiddenEntities: Set<String> = []
+    /// Registry device id to "maker|model", to spot one TV that two
+    /// connectors list as two devices (e.g. Google Cast beside webOS).
+    private(set) var deviceMakeModel: [String: String] = [:]
     /// Cameras that only give live WebRTC video (no still pictures), from the
     /// hub's camera/capabilities command.
     private(set) var liveOnlyCameras: Set<String> = []
@@ -545,6 +548,15 @@ final class HubStore {
         deviceIds = deviceMap
         entityCategories = categoryMap
         hiddenEntities = hidden
+        if let devices = try? await request(["type": "config/device_registry/list"]) {
+            var makeModel: [String: String] = [:]
+            for item in devices.array ?? [] {
+                guard let id = item["id"]?.string, let maker = item["manufacturer"]?.string,
+                      let model = item["model"]?.string else { continue }
+                makeModel[id] = "\(maker.lowercased())|\(model.lowercased())"
+            }
+            deviceMakeModel = makeModel
+        }
         writeTrackerCheck()
         await writeMediaDeviceCheck()
         await ensureICloudKeepAlive()

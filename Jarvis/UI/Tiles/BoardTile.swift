@@ -1256,8 +1256,20 @@ enum MediaText {
         let groups = Dictionary(grouping: hub.list("media_player")) {
             String($0.name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
         }
+        // A Google Cast copy of a TV another connector already lists, with a
+        // different name ("Smart TV Pro" is the basement TCL, Brian 2026-12-27),
+        // is left out when the registry gives both the same maker and model.
+        let otherModels = Set(hub.list("media_player").compactMap { entity -> String? in
+            guard hub.platforms[entity.entityId] != "cast", let device = hub.deviceIds[entity.entityId] else { return nil }
+            return hub.deviceMakeModel[device]
+        })
         return groups.values
             .compactMap { $0.max { rank($0) < rank($1) } }
+            .filter { player in
+                guard hub.platforms[player.entityId] == "cast", let device = hub.deviceIds[player.entityId],
+                      let model = hub.deviceMakeModel[device] else { return true }
+                return !otherModels.contains(model)
+            }
             .sorted { name($0, hub).localizedCaseInsensitiveCompare(name($1, hub)) == .orderedAscending }
     }
 
