@@ -80,18 +80,16 @@ enum Pets {
     /// The cat's name, shown like Benji's (Brian, 2026-12-27).
     static let catName = "Gato"
 
-    /// Gato's two latest weigh-ins from the hub's history of the cat-profile
-    /// weight sensor (the Litter-Robot's reading matched to Gato). The hub
+    /// Gato's two latest weigh-ins from the hub's history of the
+    /// Litter-Robot's per-visit weight. The hub
     /// records a reading only when it changes, so two equal weigh-ins in a
     /// row count as one. Returns the newest first.
     static func catWeighIns(_ hub: HubStore) async -> [Double] {
-        guard let sensor = catPart(hub, domain: "sensor", "_weight") else { return [] }
+        // The robot's weight from each visit. The cat profile's weight is a
+        // guess Brian entered, so it isn't used (Brian, 2026-12-27).
+        guard let robot = litterRobot(hub), let sensor = robotPart(hub, robot, "_pet_weight") else { return [] }
         var report = "weight-history \(Date().ISO8601Format())\n"
         let values = await history(hub, sensor.entityId, report: &report)
-        // Temporary check (2026-12-27): also the robot's per-visit reading, for comparison.
-        if let robot = litterRobot(hub), let visit = robotPart(hub, robot, "_pet_weight") {
-            _ = await history(hub, visit.entityId, report: &report)
-        }
         writeWeightCheck(report)
         return Array(values.suffix(2).map(\.value).reversed())
     }
@@ -313,7 +311,7 @@ struct PetsTile: View {
                             .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                             .lineLimit(2)
                         // Gato's last weigh-in and the change from the one before (Brian, 2026-12-27).
-                        if let latest = weighIns.first ?? Pets.number(Pets.catPart(hub, domain: "sensor", "_weight")) {
+                        if let latest = weighIns.first ?? Pets.number(Pets.robotPart(hub, robot, "_pet_weight")) {
                             let change = weighIns.count == 2 ? latest - weighIns[1] : nil
                             Text("Weight: " + String(format: "%.1f lb", latest)
                                  + (change.map { $0 == 0 ? " · no change" : String(format: " · %@%.1f lb since last", $0 > 0 ? "+" : "−", abs($0)) } ?? ""))
@@ -322,7 +320,7 @@ struct PetsTile: View {
                                 .lineLimit(2)
                         }
                     }
-                    .task(id: Pets.catPart(hub, domain: "sensor", "_weight")?.state) {
+                    .task(id: Pets.robotPart(hub, robot, "_pet_weight")?.state) {
                         weighIns = await Pets.catWeighIns(hub)
                     }
                 }
@@ -508,7 +506,6 @@ struct PetsScreen: View {
         let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
         let litter = Pets.number(Pets.robotPart(hub, robot, "_litter_level"))
         let lastWeight = Pets.number(Pets.robotPart(hub, robot, "_pet_weight"))
-        let catWeight = Pets.number(Pets.catPart(hub, domain: "sensor", "_weight"))
         let visits = Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today"))
         let photo = Pets.catPart(hub, domain: "image", "")
         let laserDirty = Pets.robotPart(hub, robot, domain: "binary_sensor", "_laser_dirty")?.state == "on"
@@ -543,7 +540,6 @@ struct PetsScreen: View {
                     }
                     if let litter { fact("Litter level", "\(Int(litter))%") }
                     if let lastWeight { fact("Weight at last visit", String(format: "%.1f lb", lastWeight)) }
-                    if let catWeight { fact("\(Pets.catName)'s profile weight", String(format: "%.1f lb", catWeight)) }
                     if laserDirty { Label("The sensor laser needs cleaning", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert) }
                     if let seen = Pets.robotPart(hub, robot, "_last_seen"), let date = HubDate.parse(seen.state) {
                         fact("Last heard from", date.formatted(date: .abbreviated, time: .shortened))
