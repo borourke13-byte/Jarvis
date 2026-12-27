@@ -77,6 +77,9 @@ enum Pets {
         return !["rdy", "ccc", "ccp", "cd", "ec", "p", "pwru", "pwrd"].contains(code)
     }
 
+    /// The cat's name, shown like Benji's (Brian, 2026-12-27).
+    static let catName = "Gato"
+
     /// The cat's profile (its weight, visits and photo) from the Litter-Robot connector.
     static func catPart(_ hub: HubStore, domain: String, _ suffix: String) -> HubEntity? {
         hub.list(platform: "litterrobot", domain: domain).first {
@@ -252,10 +255,10 @@ struct PetsTile: View {
                     let filling = Pets.drawerGettingFull(hub, robot)
                     let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
                     VStack(alignment: .leading, spacing: 2) {
-                        Label("Litter-Robot", systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
+                        Label(Pets.catName, systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(attention ? Theme.alert : Theme.text)
-                        Text([Pets.robotStatusText(hub, robot), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
+                        Text("Litter-Robot: " + [Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                             .lineLimit(1)
@@ -449,7 +452,8 @@ struct PetsScreen: View {
         let photo = Pets.catPart(hub, domain: "image", "")
         let laserDirty = Pets.robotPart(hub, robot, domain: "binary_sensor", "_laser_dirty")?.state == "on"
         return VStack(alignment: .leading, spacing: Theme.gap) {
-            SectionTitle(text: "Litter-Robot 4")
+            Text(Pets.catName).font(.title2.weight(.bold)).foregroundStyle(Theme.text).padding(.top, 8)
+            SectionTitle(text: "From the Litter-Robot 4")
             Panel(padding: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
@@ -478,7 +482,7 @@ struct PetsScreen: View {
                     }
                     if let litter { fact("Litter level", "\(Int(litter))%") }
                     if let lastWeight { fact("Weight at last visit", String(format: "%.1f lb", lastWeight)) }
-                    if let catWeight { fact("Cat's profile weight", String(format: "%.1f lb", catWeight)) }
+                    if let catWeight { fact("\(Pets.catName)'s profile weight", String(format: "%.1f lb", catWeight)) }
                     if laserDirty { Label("The sensor laser needs cleaning", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert) }
                     if let seen = Pets.robotPart(hub, robot, "_last_seen"), let date = HubDate.parse(seen.state) {
                         fact("Last heard from", date.formatted(date: .abbreviated, time: .shortened))
