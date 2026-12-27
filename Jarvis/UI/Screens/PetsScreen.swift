@@ -68,6 +68,15 @@ struct HubImage: View {
     let image: HubEntity
     @State private var picture: PlatformImage?
 
+    /// Temporary: how the last picture load went (no tokens), in
+    /// Application Support/Jarvis/pet-photo-check.txt.
+    private static func writeCheck(_ note: String) {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? note.write(to: folder.appendingPathComponent("pet-photo-check.txt"), atomically: true, encoding: .utf8)
+    }
+
     var body: some View {
         Group {
             if let picture {
@@ -81,9 +90,20 @@ struct HubImage: View {
             }
         }
         .task(id: image.state) {
-            guard let link = image["entity_picture"]?.string, let parts = URLComponents(string: link),
-                  let data = try? await hub.restGet(parts.path, query: parts.queryItems ?? []) else { return }
-            picture = PlatformImage(data: data)
+            var note = "\(image.entityId) state=\(image.state)"
+            defer { Self.writeCheck(note) }
+            guard let link = image["entity_picture"]?.string, let parts = URLComponents(string: link) else {
+                note += " | no entity_picture"; return
+            }
+            note += " | path=\(parts.path) | host=\(parts.host ?? "-")"
+            do {
+                let data = try await hub.restGet(parts.path, query: parts.queryItems ?? [])
+                let head = data.prefix(12).map { String(format: "%02x", $0) }.joined()
+                picture = PlatformImage(data: data)
+                note += " | bytes=\(data.count) | head=\(head) | decoded=\(picture != nil)"
+            } catch {
+                note += " | error=\(error)"
+            }
         }
     }
 }
@@ -176,8 +196,10 @@ struct PetsScreen: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text((Pets.part(hub, pet, "_activity_type")?.state ?? "–").capitalized)
                                 .font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
-                            Text(place.flatMap { ["unknown", "unavailable"].contains($0) ? nil : $0 }
-                                 ?? (pet.state == "home" ? "Home" : "Away from home"))
+                            Text(place.flatMap { ["unknown", "unavailable", ""].contains($0) ? nil : $0 }
+                                 ?? (pet.state == "home" ? "Home"
+                                     : (Pets.part(hub, pet, "_current_place_address")?.state).flatMap { ["unknown", "unavailable", ""].contains($0) ? nil : $0 }
+                                     ?? "Away from home"))
                                 .foregroundStyle(Theme.secondary)
                         }
                         Spacer()
