@@ -356,7 +356,7 @@ struct PetsTile: View {
                 .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                 .lineLimit(2)
             if let weight {
-                Text("Weight: " + weight)
+                (Self.source("Weight") + Text(weight))
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(2)
