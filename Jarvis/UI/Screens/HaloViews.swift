@@ -48,8 +48,13 @@ enum Halo {
         return fence
     }
 
+    /// "My Fence" stays "My Fence"; "Yard" becomes "Yard fence".
+    static func fenceWords(_ name: String) -> String {
+        name.lowercased().hasSuffix("fence") ? name : "\(name) fence"
+    }
+
     static func leftText(_ hub: HubStore, name: String) -> String {
-        let fence = lastFence.map { "the \($0) fence" } ?? "the fence"
+        let fence = lastFence.map { "the \(fenceWords($0))" } ?? "the fence"
         return "\(name) left \(fence)"
     }
 
@@ -182,6 +187,7 @@ struct CallHomeButton: View {
     @State private var phase: Phase = .ready
     @State private var sentAt: Date?
     @State private var refusal: String?
+    @State private var confirming = false
 
     enum Phase { case ready, sending, sent, refused }
 
@@ -196,7 +202,7 @@ struct CallHomeButton: View {
                 switch phase {
                 case .ready:
                     row(title: "Call Benji home", detail: compact ? nil : "Plays the Recall whistle on the collar",
-                        tint: Theme.accent.opacity(0.22), enabled: true) { press(whistle!) }
+                        tint: Theme.accent.opacity(0.22), enabled: true) { confirming = true }
                 case .sending:
                     row(title: "Sending to Halo…", detail: compact ? nil : "Asking Halo to play the whistle",
                         tint: Theme.accent.opacity(0.14), enabled: false) {}
@@ -207,7 +213,7 @@ struct CallHomeButton: View {
                     if !compact { note("You can press again in 60 seconds.") }
                 case .refused:
                     row(title: "Halo refused the whistle", detail: refusal ?? "Try again shortly.",
-                        tint: Theme.alert.opacity(0.16), enabled: true) { press(whistle!) }
+                        tint: Theme.alert.opacity(0.16), enabled: true) { confirming = true }
                     if !compact { note("Halo refuses when the location is out of date, during a walk, and for 60 seconds after a press.") }
                 }
             }
@@ -215,9 +221,18 @@ struct CallHomeButton: View {
                 note("Whistle sound only. Jarvis never sends static or other corrections, and never changes fences.")
             }
         }
+        .confirmationDialog("Play the Recall whistle on Benji's collar?", isPresented: $confirming, titleVisibility: .visible) {
+            if let whistle {
+                Button("Call Benji home") { press(whistle) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Sound only. Halo may refuse if the location is out of date or he's on a walk.")
+        }
     }
 
     private func press(_ whistle: HubEntity) {
+        confirming = false
         phase = .sending
         Task {
             do {

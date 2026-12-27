@@ -320,8 +320,8 @@ struct PetsScreen: View {
         let safety = breached ? "Outside the fence" : (Pets.halo(hub, "sensor", "_safety_status")?.state ?? "–")
         let reported = Halo.ago(Halo.reported(hub)).map { "reported \($0)" }
         let sub = breached
-            ? [Halo.lastFence.map { "Left \($0) fence" }, reported].compactMap { $0 }.joined(separator: " · ")
-            : [fence.map { "In \($0) fence" } ?? Pets.halo(hub, "sensor", "_location_status")?.state, reported].compactMap { $0 }.joined(separator: " · ")
+            ? [Halo.lastFence.map { "Left \(Halo.fenceWords($0))" }, reported].compactMap { $0 }.joined(separator: " · ")
+            : [fence.map { "In \(Halo.fenceWords($0))" } ?? Pets.halo(hub, "sensor", "_location_status")?.state, reported].compactMap { $0 }.joined(separator: " · ")
         let battery = Pets.number(Pets.halo(hub, "sensor", "_battery"))
         let runtime = Pets.number(Pets.halo(hub, "sensor", "_battery_runtime"))
         let charging = Pets.halo(hub, "sensor", "_battery_status")?.state
