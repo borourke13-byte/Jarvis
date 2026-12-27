@@ -121,6 +121,7 @@ enum TileStatus {
         case .cars:
             return Garage.glow(hub)
         case .pets:
+            if !Pets.haloAlerts(hub).isEmpty { return Theme.alert }
             guard let robot = Pets.litterRobot(hub) else { return nil }
             return Pets.robotNeedsAttention(hub, robot) ? Theme.alert : nil
         case .vacuum:

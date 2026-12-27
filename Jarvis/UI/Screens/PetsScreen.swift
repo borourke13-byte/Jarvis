@@ -56,6 +56,40 @@ enum Pets {
         }
     }
 
+    /// A Halo collar reading by domain and id ending (readings only; Jarvis
+    /// never uses Halo's fence, find or whistle controls).
+    static func halo(_ hub: HubStore, _ domain: String, _ suffix: String) -> HubEntity? {
+        hub.entities.values.first { entity in
+            (hub.platforms[entity.entityId] ?? "").contains("halo") && entity.domain == domain
+                && entity.entityId.hasSuffix(suffix) && !entity.isOffline
+                && !["unknown", "unavailable"].contains(entity.state)
+        }
+    }
+
+    static func haloOn(_ hub: HubStore, _ suffix: String) -> Bool {
+        halo(hub, "binary_sensor", suffix)?.state == "on"
+    }
+
+    /// Halo problems worth a red line, in words.
+    static func haloAlerts(_ hub: HubStore) -> [String] {
+        var alerts: [String] = []
+        if haloOn(hub, "_fence_breach") { alerts.append("Outside the fence") }
+        if haloOn(hub, "_collar_hardware_issue") { alerts.append("Collar hardware problem") }
+        if haloOn(hub, "_collar_reporting_issue") { alerts.append("Collar isn't reporting") }
+        if haloOn(hub, "_gps_calibration_required") { alerts.append("GPS needs calibrating") }
+        if haloOn(hub, "_compass_calibration_required") { alerts.append("Compass needs calibrating") }
+        return alerts
+    }
+
+    static func words(_ text: String) -> String {
+        let spaced = text.replacingOccurrences(of: "_", with: " ")
+        return spaced.prefix(1).uppercased() + spaced.dropFirst()
+    }
+
+    static func feet(_ value: Double) -> String {
+        value >= 5280 ? String(format: "%.1f mi", value / 5280) : "\(Int(value.rounded())) ft"
+    }
+
     static func hours(_ minutes: Double) -> String {
         let total = Int(minutes.rounded())
         return total >= 60 ? "\(total / 60) h \(total % 60) min" : "\(total) min"
@@ -151,6 +185,16 @@ struct PetsTile: View {
                             .foregroundStyle(Theme.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                        if let safety = Pets.halo(hub, "sensor", "_safety_status")?.state {
+                            let alerts = Pets.haloAlerts(hub)
+                            Text(alerts.first.map { "Halo: \($0)" }
+                                 ?? (["Halo: \(safety)", Pets.halo(hub, "sensor", "_location_status")?.state]
+                                     .compactMap { $0 }.joined(separator: " · ")))
+                                .font(.caption)
+                                .foregroundStyle(alerts.isEmpty ? Theme.secondary : Theme.alert)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
                     }
                 }
                 if let robot {
@@ -187,12 +231,58 @@ struct PetsScreen: View {
             NotConnectedNote(title: "Halo collar isn't on the hub yet",
                              detail: "It will show here once the Halo connector signs in.")
         } else {
+            haloPanel
+        }
+    }
+
+    /// Benji's Halo collar: safety, battery, today's activity and problems.
+    private var haloPanel: some View {
+        let safety = Pets.halo(hub, "sensor", "_safety_status")?.state
+        let location = Pets.halo(hub, "sensor", "_location_status")?.state
+        let fence = Pets.halo(hub, "sensor", "_current_fence")?.state
+        let battery = Pets.number(Pets.halo(hub, "sensor", "_battery"))
+        let runtime = Pets.number(Pets.halo(hub, "sensor", "_battery_runtime"))
+        let charging = Pets.halo(hub, "sensor", "_battery_status")?.state
+        let walks = Pets.halo(hub, "sensor", "_walks_today")
+        let outdoor = Pets.number(Pets.halo(hub, "sensor", "_outdoor_time"))
+        let distance = Pets.number(Pets.halo(hub, "sensor", "_distance_traveled"))
+        let active = Pets.number(Pets.halo(hub, "sensor", "_activity_duration"))
+        let activity = Pets.halo(hub, "sensor", "_last_reported_activity")?.state
+        let connection = Pets.halo(hub, "sensor", "_connection_type")?.state
+        let walking = Pets.haloOn(hub, "_active_walk")
+        let alerts = Pets.haloAlerts(hub)
+        return VStack(alignment: .leading, spacing: Theme.gap) {
             SectionTitle(text: "Halo collar")
-            Panel {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Pets.halo(hub).sorted { $0.name < $1.name }) { entity in
-                        fact(entity.name, entity.state + ((entity["unit_of_measurement"]?.string).map { " \($0)" } ?? ""))
+            Panel(padding: 20) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 14) {
+                        Image(systemName: alerts.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                            .font(.system(size: 34))
+                            .foregroundStyle(alerts.isEmpty ? Theme.good : Theme.alert)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(safety ?? "–").font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
+                            Text([location, fence.map { "fence: \($0)" }, walking ? "on a walk" : nil]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .foregroundStyle(Theme.secondary)
+                        }
                     }
+                    ForEach(alerts, id: \.self) { alert in
+                        Label(alert, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert)
+                    }
+                    if let battery {
+                        fact("Collar battery", "\(Int(battery.rounded()))%"
+                             + (runtime.map { ", about \(Int($0.rounded())) h left" } ?? "")
+                             + (charging == "Charging" ? ", charging" : ""))
+                    }
+                    if let walks {
+                        let goal = walks["goal"]?.double
+                        fact("Walks today", walks.state + (goal.map { " of \(Int($0))" } ?? ""))
+                    }
+                    if let outdoor { fact("Time outdoors", Pets.hours(outdoor)) }
+                    if let distance { fact("Distance today", Pets.feet(distance)) }
+                    if let active { fact("Active time", Pets.hours(active)) }
+                    if let activity { fact("Last activity", Pets.words(activity)) }
+                    if let connection { fact("Connected by", connection) }
                 }
             }
         }
