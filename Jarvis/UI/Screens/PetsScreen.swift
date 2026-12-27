@@ -102,6 +102,9 @@ enum Pets {
         do {
             let data = try await hub.restGet("api/history/period/\(start)", query: [
                 URLQueryItem(name: "filter_entity_id", value: entityId),
+                // Without end_time the hub returns only one day from the start.
+                URLQueryItem(name: "end_time", value: Date().ISO8601Format()),
+                URLQueryItem(name: "significant_changes_only", value: "0"),
                 URLQueryItem(name: "minimal_response", value: nil),
                 URLQueryItem(name: "no_attributes", value: nil),
             ])
