@@ -234,7 +234,7 @@ struct CallHomeButton: View {
                 }
             }
             if whistle != nil, let status = Halo.whistleStatus(hub), phase == .ready || phase == .refused {
-                Label("Halo says: \(status)", systemImage: Halo.whistleReady(status) ? "checkmark.circle" : "clock")
+                Label("Halo says: \(status.lowercased() == "ready" ? "Ready to try" : Pets.words(status))", systemImage: Halo.whistleReady(status) ? "checkmark.circle" : "clock")
                     .font(.caption)
                     .foregroundStyle(Halo.whistleReady(status) ? Theme.good : Theme.warm)
             }
