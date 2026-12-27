@@ -31,7 +31,7 @@ struct PlayerPanel: View {
     private var subtitle: String {
         if entity.isOffline { return "Off or unreachable" }
         if MediaText.canPower(entity) { return isOn ? MediaText.nowPlaying(entity) : "Off" }
-        let title = entity["media_title"]?.string.map { " · " + MediaText.nowPlaying(entity) } ?? ""
+        let title = entity["media_title"]?.string == nil ? "" : " · " + MediaText.nowPlaying(entity)
         switch entity.state {
         case "playing": return "Playing" + title
         case "paused": return "Paused" + title
