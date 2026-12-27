@@ -1249,8 +1249,12 @@ enum MediaText {
             }
             return score
         }
+        // One entry per TV even when the hub sees it through two connectors
+        // (the basement LG via webOS and Google Cast, Brian 2026-12-27): names
+        // are compared by letters and digits only, so dashes and spaces that
+        // differ between connectors don't split them.
         let groups = Dictionary(grouping: hub.list("media_player")) {
-            $0.name.lowercased().trimmingCharacters(in: .whitespaces)
+            String($0.name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
         }
         return groups.values
             .compactMap { $0.max { rank($0) < rank($1) } }
