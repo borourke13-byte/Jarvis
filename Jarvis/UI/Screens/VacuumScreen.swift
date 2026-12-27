@@ -253,7 +253,7 @@ struct VacuumScreen: View {
             Panel(padding: 22) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
-                        Image(systemName: "fan.fill")
+                        Image(systemName: Vacuum.filledSymbol)
                             .font(.system(size: 40))
                             .foregroundStyle(cleaning ? Theme.good : Theme.secondary)
                         VStack(alignment: .leading, spacing: 4) {
@@ -431,5 +431,13 @@ struct VacuumScreen: View {
                 Text(label).font(.caption).foregroundStyle(Theme.secondary)
             }
         }
+    }
+}
+
+extension Vacuum {
+    /// The filled robot vacuum for the status card; a filled disc before iOS 18 / macOS 15.
+    static var filledSymbol: String {
+        if #available(iOS 18, macOS 15, *) { return "robotic.vacuum.fill" }
+        return "circle.circle.fill"
     }
 }

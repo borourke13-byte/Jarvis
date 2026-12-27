@@ -76,7 +76,11 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         case .calendar: return "calendar"
         case .cars: return "door.garage.closed"
         case .family: return "person.2"
-        case .vacuum: return "fan"
+        // A robot vacuum (Brian, 2026-12-27: "make it look like a vacuum").
+        // That symbol arrived in iOS 18 and macOS 15; older systems get a disc.
+        case .vacuum:
+            if #available(iOS 18, macOS 15, *) { return "robotic.vacuum" }
+            return "circle.circle"
         }
     }
 
