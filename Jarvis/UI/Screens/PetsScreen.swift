@@ -33,6 +33,13 @@ enum Pets {
     static let drawerCodes: Set<String> = ["df1", "df2", "dfs", "sdf"]
     /// Brian, 2026-12-27: the drawer counts as full only from 90% on the gauge.
     static let fullAt: Double = 90
+    /// "Getting full" from 75% (Brian, 2026-12-27).
+    static let gettingFullAt: Double = 75
+
+    static func drawerGettingFull(_ hub: HubStore, _ robot: HubEntity) -> Bool {
+        guard let drawer = drawer(hub, robot) else { return false }
+        return drawer >= gettingFullAt && drawer < fullAt
+    }
 
     static func drawer(_ hub: HubStore, _ robot: HubEntity) -> Double? {
         number(robotPart(hub, robot, "_waste_drawer"))
@@ -50,7 +57,8 @@ enum Pets {
 
     static func robotStatusText(_ hub: HubStore, _ robot: HubEntity) -> String {
         if robot.isOffline { return "Offline" }
-        if drawerSensorEarly(hub, robot) { return "Ready" }
+        if drawerSensorEarly(hub, robot) { return drawerGettingFull(hub, robot) ? "Drawer getting full" : "Ready" }
+        if code(hub, robot) == "rdy", drawerGettingFull(hub, robot) { return "Drawer getting full" }
         let current = code(hub, robot)
         if let drawer = drawer(hub, robot), drawer >= fullAt,
            current == nil || current == "rdy" || drawerCodes.contains(current ?? "") {
@@ -226,6 +234,7 @@ struct PetsTile: View {
                 }
                 if let robot {
                     let attention = Pets.robotNeedsAttention(hub, robot)
+                    let filling = Pets.drawerGettingFull(hub, robot)
                     let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
                     VStack(alignment: .leading, spacing: 2) {
                         Label("Litter-Robot", systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
@@ -233,7 +242,7 @@ struct PetsTile: View {
                             .foregroundStyle(attention ? Theme.alert : Theme.text)
                         Text([Pets.robotStatusText(hub, robot), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
-                            .foregroundStyle(attention ? Theme.alert : Theme.secondary)
+                            .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -399,12 +408,13 @@ struct PetsScreen: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(Pets.robotStatusText(hub, robot))
                                 .font(.title2.weight(.semibold))
-                                .foregroundStyle(attention ? Theme.alert : Theme.text)
+                                .foregroundStyle(attention ? Theme.alert : (Pets.drawerGettingFull(hub, robot) ? Theme.warm : Theme.text))
                             if let visits { Text("\(Int(visits)) visits today").foregroundStyle(Theme.secondary) }
                         }
                     }
                     if let drawer {
-                        ProgressView(value: min(drawer, 100), total: 100).tint(drawer >= Pets.fullAt ? Theme.alert : Theme.accent)
+                        ProgressView(value: min(drawer, 100), total: 100)
+                            .tint(drawer >= Pets.fullAt ? Theme.alert : (drawer >= Pets.gettingFullAt ? Theme.warm : Theme.accent))
                         fact("Waste drawer", "\(Int(drawer))% full")
                     }
                     if Pets.drawerSensorEarly(hub, robot) {
