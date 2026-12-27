@@ -239,92 +239,111 @@ struct PetsTile: View {
         if collars.isEmpty && robot == nil {
             QuietTile(text: "No pet devices on the hub yet")
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(collars) { pet in
-                    let activity = Pets.part(hub, pet, "_activity_type")?.state
-                    let steps = Pets.number(Pets.part(hub, pet, "_daily_steps"))
-                    let battery = Pets.number(Pets.part(hub, pet, "_battery_level"))
-                    let light = Pets.part(hub, pet, domain: "light", "_collar_light")
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Label(FamilyList.petName(pet), systemImage: "pawprint.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Theme.text)
-                            Spacer(minLength: 4)
-                            if let light {
-                                // The collar light, moved here from Lights (Brian, 2026-12-27).
-                                let on = light.state == "on"
-                                Button {
-                                    Task { await hub.call("light", "toggle", entity: light.entityId) }
-                                } label: {
-                                    Image(systemName: on ? "lightbulb.fill" : "lightbulb")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .frame(width: 28, height: 28)
-                                        .background(on ? Theme.warm.opacity(0.25) : Theme.raised, in: Circle())
-                                        .foregroundStyle(on ? Theme.warm : Theme.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(on ? "Turn off collar light" : "Turn on collar light")
-                            }
-                        }
-                        // Halo line first (mockup): safe in <fence> · battery, or the breach.
-                        if Halo.present(hub) {
-                            let breached = Halo.breached(hub)
-                            let alerts = Pets.haloAlerts(hub)
-                            let haloBattery = Pets.number(Pets.halo(hub, "sensor", "_battery")).map { "\(Int($0.rounded()))%" }
-                            let fence = Halo.fence(hub)
-                            let line = breached
-                                ? "outside the fence\(Halo.ago(Halo.breachTime(hub)).map { " · \($0)" } ?? "")"
-                                : (alerts.first?.lowercased()
-                                   ?? ([fence.map { "safe in \($0)" } ?? Pets.halo(hub, "sensor", "_safety_status")?.state.lowercased(), haloBattery]
-                                       .compactMap { $0 }.joined(separator: " · ")))
-                            Text("Halo: \(line)")
-                                .font(.caption)
-                                // Same grey as the Fi line when all is well (Brian); red only for an alert.
-                                .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.secondary)
-                                .lineLimit(2)
-                        }
-                        if Halo.present(hub) {
-                            // A bit of space between the two collars (Brian, 2026-12-27).
-                            Color.clear.frame(height: 6)
-                        }
-                        Text("Fi: " + [activity?.lowercased(), steps.map { "\(Int($0).formatted()) steps" }, battery.map { "\(Int($0))%" }]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondary)
-                            .lineLimit(2)
-                        if Halo.breached(hub) {
-                            CallHomeButton(compact: true).padding(.top, 4)
-                        }
+            // The full layout when the tile is tall enough (Mac), otherwise a
+            // tighter one with the weight on Gato's name row (iPhone 2×1).
+            ViewThatFits(in: .vertical) {
+                content(collars, robot, compact: false)
+                content(collars, robot, compact: true)
+            }
+            .task(id: robot.flatMap { Pets.robotPart(hub, $0, "_pet_weight")?.state }) {
+                weighIns = await Pets.catWeighIns(hub)
+            }
+        }
+    }
+
+    private func content(_ collars: [HubEntity], _ robot: HubEntity?, compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
+            ForEach(collars) { pet in benji(pet, compact: compact) }
+            if let robot { gato(robot, compact: compact) }
+            if !compact { Spacer(minLength: 0) }
+        }
+    }
+
+    private func benji(_ pet: HubEntity, compact: Bool) -> some View {
+        let activity = Pets.part(hub, pet, "_activity_type")?.state
+        let steps = Pets.number(Pets.part(hub, pet, "_daily_steps"))
+        let battery = Pets.number(Pets.part(hub, pet, "_battery_level"))
+        let light = Pets.part(hub, pet, domain: "light", "_collar_light")
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Label(FamilyList.petName(pet), systemImage: "pawprint.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer(minLength: 4)
+                if let light {
+                    // The collar light, moved here from Lights (Brian, 2026-12-27).
+                    let on = light.state == "on"
+                    Button {
+                        Task { await hub.call("light", "toggle", entity: light.entityId) }
+                    } label: {
+                        Image(systemName: on ? "lightbulb.fill" : "lightbulb")
+                            .font(.system(size: compact ? 11 : 13, weight: .semibold))
+                            .frame(width: compact ? 22 : 28, height: compact ? 22 : 28)
+                            .background(on ? Theme.warm.opacity(0.25) : Theme.raised, in: Circle())
+                            .foregroundStyle(on ? Theme.warm : Theme.secondary)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(on ? "Turn off collar light" : "Turn on collar light")
                 }
-                if let robot {
-                    let attention = Pets.robotNeedsAttention(hub, robot)
-                    let filling = Pets.drawerGettingFull(hub, robot)
-                    let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Label(Pets.catName, systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(attention ? Theme.alert : Theme.text)
-                        Text("Litter-Robot: " + [Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
-                            .lineLimit(2)
-                        // Gato's last weigh-in and the change from the one before (Brian, 2026-12-27).
-                        if let latest = weighIns.first ?? Pets.number(Pets.robotPart(hub, robot, "_pet_weight")) {
-                            let change = weighIns.count == 2 ? latest - weighIns[1] : nil
-                            Text("Weight: " + String(format: "%.1f lb", latest)
-                                 + (change.map { $0 == 0 ? " · no change" : String(format: " · %@%.1f lb since last", $0 > 0 ? "+" : "−", abs($0)) } ?? ""))
-                                .font(.caption)
-                                .foregroundStyle(Theme.secondary)
-                                .lineLimit(2)
-                        }
-                    }
-                    .task(id: Pets.robotPart(hub, robot, "_pet_weight")?.state) {
-                        weighIns = await Pets.catWeighIns(hub)
-                    }
+            }
+            // Halo line first (mockup): safe in <fence> · battery, or the breach.
+            if Halo.present(hub) {
+                let breached = Halo.breached(hub)
+                let alerts = Pets.haloAlerts(hub)
+                let haloBattery = Pets.number(Pets.halo(hub, "sensor", "_battery")).map { "\(Int($0.rounded()))%" }
+                let fence = Halo.fence(hub)
+                let line = breached
+                    ? "outside the fence\(Halo.ago(Halo.breachTime(hub)).map { " · \($0)" } ?? "")"
+                    : (alerts.first?.lowercased()
+                       ?? ([fence.map { "safe in \($0)" } ?? Pets.halo(hub, "sensor", "_safety_status")?.state.lowercased(), haloBattery]
+                           .compactMap { $0 }.joined(separator: " · ")))
+                Text("Halo: \(line)")
+                    .font(.caption)
+                    // Same grey as the Fi line when all is well (Brian); red only for an alert.
+                    .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.secondary)
+                    .lineLimit(compact ? 1 : 2)
+                // A bit of space between the two collars (Brian, 2026-12-27).
+                Color.clear.frame(height: compact ? 3 : 6)
+            }
+            Text("Fi: " + [activity?.lowercased(), steps.map { "\(Int($0).formatted()) steps" }, battery.map { "\(Int($0))%" }]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(compact ? 1 : 2)
+            if Halo.breached(hub) {
+                CallHomeButton(compact: true).padding(.top, 4)
+            }
+        }
+    }
+
+    private func gato(_ robot: HubEntity, compact: Bool) -> some View {
+        let attention = Pets.robotNeedsAttention(hub, robot)
+        let filling = Pets.drawerGettingFull(hub, robot)
+        let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
+        // Gato's last weigh-in and the change from the one before (Brian, 2026-12-27).
+        let latest = weighIns.first ?? Pets.number(Pets.robotPart(hub, robot, "_pet_weight"))
+        let change = weighIns.count == 2 ? weighIns[0] - weighIns[1] : nil
+        let weight = latest.map { String(format: "%.1f lb", $0)
+            + (change.map { $0 == 0 ? " · no change" : String(format: " · %@%.1f lb since last", $0 > 0 ? "+" : "−", abs($0)) } ?? "") }
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Label(Pets.catName, systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(attention ? Theme.alert : Theme.text)
+                if compact, let weight {
+                    Spacer(minLength: 4)
+                    Text(weight).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                 }
-                Spacer(minLength: 0)
+            }
+            Text("Litter-Robot: " + [Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption)
+                .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
+                .lineLimit(compact ? 1 : 2)
+            if !compact, let weight {
+                Text("Weight: " + weight)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(2)
             }
         }
     }

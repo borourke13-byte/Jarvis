@@ -43,13 +43,19 @@ final class BoardArrangement {
             }
             UserDefaults.standard.set(true, forKey: restoredKey)
         }
-        // One-time (Brian, 2026-12-27): make the Pets tile at least 2×2 so
-        // every line fits, including a weight change or a fence breach.
-        let petsKey = "jarvis.board.petsBigger.v1"
+        // One-time (Brian, 2026-12-27): make the Pets tile big enough for
+        // every line. Mac: at least 2×2. iPhone: 2×1 ("too large" at 2×2);
+        // the board makes it taller by itself during a fence breach.
+        let petsKey = "jarvis.board.petsSize.v2"
         if !UserDefaults.standard.bool(forKey: petsKey) {
             if let index = tiles.firstIndex(where: { $0.areaName == Area.pets.rawValue }) {
+                #if os(iOS)
+                tiles[index].width = 2
+                tiles[index].height = 1
+                #else
                 tiles[index].width = max(tiles[index].width, 2)
                 tiles[index].height = max(tiles[index].height, 2)
+                #endif
                 save()
             }
             UserDefaults.standard.set(true, forKey: petsKey)

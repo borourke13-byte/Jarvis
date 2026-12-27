@@ -41,7 +41,7 @@ struct BoardView: View {
                         ForEach(arrangement.visible) { tile in
                             tileView(tile, columns: columns, step: CGSize(width: cellWidth + Theme.gap, height: Self.cellHeight + Theme.gap))
                                 .environment(\.tileSize, TileSize(width: min(tile.width, columns), height: tile.height))
-                                .tileSpan(width: tile.width, height: tile.height)
+                                .tileSpan(width: tile.width, height: effectiveHeight(tile))
                         }
                     }
                     .coordinateSpace(name: "board")
@@ -58,6 +58,13 @@ struct BoardView: View {
             }
         }
         .background(Theme.ground)
+    }
+
+    /// The Pets tile grows one row while Benji is outside the fence, so the
+    /// call-home button fits (Brian, 2026-12-27).
+    private func effectiveHeight(_ tile: TileConfig) -> Int {
+        if tile.area == .pets, Halo.breached(hub) { return min(max(tile.height, 2), BoardArrangement.maxHeight) }
+        return tile.height
     }
 
     @ViewBuilder
