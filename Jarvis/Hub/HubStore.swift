@@ -578,14 +578,26 @@ final class HubStore {
         let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
             let platform = platforms[entity.entityId] ?? "?"
             // Car, weather (NWS) and myQ readings also get their value, to check how Jarvis shows them.
+            // The robot vacuum and its readings also get their values, to build its tile.
+            let isVacuumPart = (entity.domain == "vacuum" && platform != "litterrobot")
+                || entity.entityId.contains("robot_vacuum")
+            let vacuumInfo = isVacuumPart
+                ? ["supported_features", "fan_speed", "fan_speed_list", "options", "unit_of_measurement"].compactMap { key -> String? in
+                    guard let value = entity[key] else { return nil }
+                    let text = value.string ?? value.int.map(String.init) ?? value.double.map { String($0) }
+                        ?? (value.stringArray.isEmpty ? "?" : value.stringArray.joined(separator: ","))
+                    return " | \(key)=\(text)"
+                }.joined()
+                : ""
             let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor"].contains(entity.domain)
                 && !entity.entityId.hasSuffix("_car")) || entity.domain == "media_player"
                 || platform.localizedCaseInsensitiveContains("myq")
+                || isVacuumPart
             // TVs and speakers also get their input and device, to sort out duplicates.
             let mediaInfo = entity.domain == "media_player"
                 ? " | source=\(entity["source"]?.string ?? "-") | device=\(deviceIds[entity.entityId] ?? "-")"
                 : ""
-            return "\(entity.entityId) | platform=\(platform) | name=\(entity.name)\(showState ? " | state=\(entity.state)" : "")\(mediaInfo) | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
+            return "\(entity.entityId) | platform=\(platform) | name=\(entity.name)\(showState ? " | state=\(entity.state)" : "")\(mediaInfo)\(vacuumInfo) | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
         }
         try? all.joined(separator: "\n").write(to: folder.appendingPathComponent("entity-check.txt"), atomically: true, encoding: .utf8)
     }
