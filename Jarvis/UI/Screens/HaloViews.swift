@@ -62,8 +62,24 @@ enum Halo {
     static func whistle(_ hub: HubStore) -> HubEntity? {
         hub.entities.values.first { entity in
             entity.domain == "button" && (hub.platforms[entity.entityId] ?? "").contains("halo")
-                && (entity.entityId.contains("whistle") || entity.entityId.contains("recall")) && !entity.isOffline
+                && (entity.entityId.contains("whistle") || entity.entityId.contains("recall"))
+                // A button that was never pressed reads "unknown", so only "unavailable" hides it.
+                && entity.state != "unavailable"
         }
+    }
+
+    /// The connector's whistle status, e.g. "Ready to try" when a press should go through.
+    static func whistleStatus(_ hub: HubStore) -> String? {
+        guard let sensor = hub.entities.values.first(where: { entity in
+            entity.domain == "sensor" && (hub.platforms[entity.entityId] ?? "").contains("halo")
+                && entity.entityId.hasSuffix("_recall_whistle_status")
+        }), !sensor.isOffline else { return nil }
+        return sensor.state
+    }
+
+    static func whistleReady(_ status: String?) -> Bool {
+        guard let status else { return true }
+        return status.lowercased().hasPrefix("ready")
     }
 
     // MARK: Fence outlines (sensor.halo_fence_outlines, read-only GeoJSON)
@@ -216,6 +232,11 @@ struct CallHomeButton: View {
                         tint: Theme.alert.opacity(0.16), enabled: true) { confirming = true }
                     if !compact { note("Halo refuses when the location is out of date, during a walk, and for 60 seconds after a press.") }
                 }
+            }
+            if whistle != nil, let status = Halo.whistleStatus(hub), phase == .ready || phase == .refused {
+                Label("Halo says: \(status)", systemImage: Halo.whistleReady(status) ? "checkmark.circle" : "clock")
+                    .font(.caption)
+                    .foregroundStyle(Halo.whistleReady(status) ? Theme.good : Theme.warm)
             }
             if !compact {
                 note("Whistle sound only. Jarvis never sends static or other corrections, and never changes fences.")
