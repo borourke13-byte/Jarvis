@@ -805,15 +805,15 @@ struct LightsTile: View {
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                // Buttons fill the tile: up to 2 across on one cell, 4 across
-                // when wide, and only as many rows as fit (no cut-off rows).
+                // Compact buttons so every plug fits (Brian, 2026-12-27): two
+                // across per tile cell, rows at least 44 pt, never taller than 72.
                 GeometryReader { space in
-                    let columns = max(1, min(lights.count, size.width >= 2 ? 4 : 2))
+                    let columns = max(1, min(lights.count, max(2, size.width * 2)))
                     let rowsWanted = Int((Double(lights.count) / Double(columns)).rounded(.up))
-                    let rowsThatFit = max(1, Int((space.size.height + 8) / (56 + 8)))
+                    let rowsThatFit = max(1, Int((space.size.height + 6) / (44 + 6)))
                     let rows = min(rowsWanted, rowsThatFit)
-                    let height = min(140, (space.size.height - CGFloat(rows - 1) * 8) / CGFloat(rows))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
+                    let height = min(72, (space.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                         ForEach(lights.prefix(rows * columns)) { light in
                             LightButton(entity: light, height: height)
                         }
@@ -834,22 +834,18 @@ struct LightButton: View {
         Button {
             Task { await hub.call(entity.domain, "toggle", entity: entity.entityId) }
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Image(systemName: Lighting.symbol(hub, entity))
-                    .font(.system(size: max(16, min(34, height * 0.3))))
+                    .font(.system(size: max(14, min(22, height * 0.32))))
                 Text(Lighting.shortName(hub, entity))
-                    .font(.system(size: max(11, min(15, height * 0.14)), weight: .medium))
+                    .font(.system(size: max(10, min(13, height * 0.2)), weight: .medium))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(on ? "On" : "Off")
-                    .font(.system(size: 11, weight: .semibold))
-                    .opacity(height >= 80 ? 0.8 : 0)
-                    .frame(height: height >= 80 ? nil : 0)
+                    .minimumScaleFactor(0.75)
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .background(on ? Theme.warm.opacity(0.25) : Theme.raised,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .foregroundStyle(on ? Theme.warm : Theme.secondary)
         }
         .buttonStyle(.plain)

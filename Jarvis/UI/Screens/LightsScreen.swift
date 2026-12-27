@@ -121,6 +121,11 @@ enum Lighting {
         if hub.platforms[entity.entityId] == "tryfi" || entity.name.lowercased().contains("collar") {
             return "Collar"
         }
+        // "Kitchen Plug - 1" reads "Kitchen 1", "Living Room Plug - 2" reads
+        // "Living 2" (Brian, 2026-12-27).
+        if let match = entity.name.firstMatch(of: /^(.+?)(?: Room)? Plug\s*-?\s*(\d+)$/) {
+            return "\(match.1) \(match.2)"
+        }
         var name = entity.name
         for suffix in [" LED Light", " Light", " light", " Lights", " lights"] where name.hasSuffix(suffix) {
             name = String(name.dropLast(suffix.count))
