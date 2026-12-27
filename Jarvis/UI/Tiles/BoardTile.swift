@@ -140,7 +140,7 @@ enum TileStatus {
         case .media:
             let players = MediaText.players(hub)
             if players.contains(where: { $0.state == "playing" }) { return "Playing" }
-            let on = players.filter { !$0.isOffline && $0.state != "off" && $0.state != "standby" }.count
+            let on = players.filter { MediaText.isActive($0) }.count
             return on == 0 ? nil : "\(on) on"
         default:
             return nil
@@ -1134,14 +1134,18 @@ struct SpeakerControls: View {
     var body: some View {
         let playing = entity.state == "playing"
         VStack(alignment: .leading, spacing: 8) {
+            // Its own name, so it doesn't read as one of the TVs below.
+            Label(MediaText.name(entity, hub), systemImage: "hifispeaker.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(playing ? Theme.accent : Theme.secondary)
             HStack(alignment: .bottom, spacing: 10) {
             if playing { EqualizerBars(playing: true) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(entity["media_title"]?.string ?? (entity.isOffline ? "Unreachable" : MediaText.name(entity, hub)))
+                Text(entity.isOffline ? "Unreachable" : (entity["media_title"]?.string ?? "Nothing playing"))
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                Text(entity["media_artist"]?.string ?? (playing ? "" : (entity.state == "paused" ? "Paused" : MediaText.name(entity, hub))))
+                Text(playing ? (entity["media_artist"]?.string ?? "") : (entity.state == "paused" ? "Paused" : "Idle"))
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
@@ -1285,6 +1289,20 @@ enum MediaText {
     static func isSpeaker(_ entity: HubEntity, _ hub: HubStore) -> Bool {
         hub.platforms[entity.entityId] == "sonos" || entity.name.lowercased().contains("sonos")
             || entity.entityId.contains("sonos") || entity["device_class"]?.string == "speaker"
+    }
+
+    /// The hub can switch it on or off (TURN_ON 128 / TURN_OFF 256). The
+    /// Sonos can't: it never reports "off", only idle, paused or playing.
+    static func canPower(_ player: HubEntity) -> Bool {
+        (Int(player["supported_features"]?.double ?? 0) & (128 | 256)) != 0
+    }
+
+    /// Counts as "on": a TV that isn't off, or a speaker that's playing
+    /// (Brian, 2026-12-27: the paused Sonos read as always on).
+    static func isActive(_ player: HubEntity) -> Bool {
+        if player.isOffline { return false }
+        if !canPower(player) { return player.state == "playing" }
+        return player.state != "off" && player.state != "standby"
     }
 
     static func nowPlaying(_ player: HubEntity) -> String {
