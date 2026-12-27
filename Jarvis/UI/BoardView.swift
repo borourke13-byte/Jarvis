@@ -42,6 +42,7 @@ struct BoardView: View {
                             tileView(tile, columns: columns, step: CGSize(width: cellWidth + Theme.gap, height: Self.cellHeight + Theme.gap))
                                 .environment(\.tileSize, TileSize(width: min(tile.width, columns), height: tile.height))
                                 .tileSpan(width: tile.width, height: effectiveHeight(tile))
+                                .tileFitsContent(fitsContent(tile))
                         }
                     }
                     .coordinateSpace(name: "board")
@@ -60,11 +61,19 @@ struct BoardView: View {
         .background(Theme.ground)
     }
 
-    /// The Pets tile grows one row while Benji is outside the fence, so the
-    /// call-home button fits (Brian, 2026-12-27).
+    /// On the iPhone the Pets tile is one row whose height fits its text,
+    /// so it grows by itself for a weight change or a fence breach (Brian,
+    /// 2026-12-27). The Mac keeps its 2×2 size.
     private func effectiveHeight(_ tile: TileConfig) -> Int {
-        if tile.area == .pets, Halo.breached(hub) { return min(max(tile.height, 2), BoardArrangement.maxHeight) }
-        return tile.height
+        fitsContent(tile) ? 1 : tile.height
+    }
+
+    private func fitsContent(_ tile: TileConfig) -> Bool {
+        #if os(iOS)
+        return tile.area == .pets && !editing
+        #else
+        return false
+        #endif
     }
 
     @ViewBuilder

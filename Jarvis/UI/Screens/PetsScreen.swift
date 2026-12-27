@@ -240,7 +240,7 @@ struct PetsTile: View {
             QuietTile(text: "No pet devices on the hub yet")
         } else {
             // The full layout when the tile is tall enough (Mac), otherwise a
-            // tighter one with the weight on Gato's name row (iPhone 2×1).
+            // side-by-side one (iPhone 2×1).
             ViewThatFits(in: .vertical) {
                 content(collars, robot, compact: false)
                 content(collars, robot, compact: true)
@@ -251,11 +251,26 @@ struct PetsTile: View {
         }
     }
 
+    /// Full: Benji above Gato (Mac). Compact: Benji and Gato side by side,
+    /// for the iPhone's one-row tile (Brian, 2026-12-27).
+    @ViewBuilder
     private func content(_ collars: [HubEntity], _ robot: HubEntity?, compact: Bool) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 6 : 10) {
-            ForEach(collars) { pet in benji(pet, compact: compact) }
-            if let robot { gato(robot, compact: compact) }
-            if !compact { Spacer(minLength: 0) }
+        if compact {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(collars) { pet in benji(pet, compact: true) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let robot {
+                    gato(robot, compact: true).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(collars) { pet in benji(pet, compact: false) }
+                if let robot { gato(robot, compact: false) }
+                Spacer(minLength: 0)
+            }
         }
     }
 
@@ -301,7 +316,7 @@ struct PetsTile: View {
                     .font(.caption)
                     // Same grey as the Fi line when all is well (Brian); red only for an alert.
                     .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.secondary)
-                    .lineLimit(compact ? 1 : 2)
+                    .lineLimit(2)
                 // A bit of space between the two collars (Brian, 2026-12-27).
                 Color.clear.frame(height: compact ? 3 : 6)
             }
@@ -309,7 +324,7 @@ struct PetsTile: View {
                 .compactMap { $0 }.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
-                .lineLimit(compact ? 1 : 2)
+                .lineLimit(2)
             if Halo.breached(hub) {
                 CallHomeButton(compact: true).padding(.top, 4)
             }
@@ -330,16 +345,12 @@ struct PetsTile: View {
                 Label(Pets.catName, systemImage: attention ? "exclamationmark.triangle.fill" : "cat.fill")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(attention ? Theme.alert : Theme.text)
-                if compact, let weight {
-                    Spacer(minLength: 4)
-                    Text(weight).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
-                }
             }
             Text("Litter-Robot: " + [Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
-                .lineLimit(compact ? 1 : 2)
-            if !compact, let weight {
+                .lineLimit(2)
+            if let weight {
                 Text("Weight: " + weight)
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)

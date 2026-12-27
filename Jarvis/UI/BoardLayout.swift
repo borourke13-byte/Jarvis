@@ -120,9 +120,19 @@ struct TileSpanKey: LayoutValueKey {
     static let defaultValue = (width: 1, height: 1)
 }
 
+/// A full-width, one-row tile whose row takes the height its content needs
+/// instead of the standard cell height (the iPhone's Pets tile, Brian 2026-12-27).
+struct TileFitsContentKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
 extension View {
     func tileSpan(width: Int, height: Int) -> some View {
         layoutValue(key: TileSpanKey.self, value: (width, height))
+    }
+
+    func tileFitsContent(_ fits: Bool) -> some View {
+        layoutValue(key: TileFitsContentKey.self, value: fits)
     }
 }
 
@@ -172,24 +182,39 @@ struct BoardGrid: Layout {
         return result
     }
 
-    private func rowCount(_ placements: [Placement]) -> Int {
-        placements.map { $0.row + $0.height }.max() ?? 0
+    /// Each row's height: the cell height, or for a row holding a full-width
+    /// one-row tile that fits its content, that content's height.
+    private func rowHeights(_ placements: [Placement], _ subviews: Subviews, width: CGFloat) -> [CGFloat] {
+        let rows = placements.map { $0.row + $0.height }.max() ?? 0
+        var heights = Array(repeating: cellHeight, count: rows)
+        for (subview, spot) in zip(subviews, placements)
+        where subview[TileFitsContentKey.self] && spot.width == columns && spot.height == 1 {
+            let needed = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+            heights[spot.row] = max(ceil(needed), 100)
+        }
+        return heights
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = CGFloat(rowCount(places(subviews)))
-        let height = rows > 0 ? rows * cellHeight + (rows - 1) * spacing : 0
-        return CGSize(width: proposal.width ?? 800, height: height)
+        let width = proposal.width ?? 800
+        let heights = rowHeights(places(subviews), subviews, width: width)
+        let height = heights.isEmpty ? 0 : heights.reduce(0, +) + CGFloat(heights.count - 1) * spacing
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let cellWidth = (bounds.width - CGFloat(columns - 1) * spacing) / CGFloat(columns)
-        for (subview, spot) in zip(subviews, places(subviews)) {
+        let placements = places(subviews)
+        let heights = rowHeights(placements, subviews, width: bounds.width)
+        var tops: [CGFloat] = []
+        var y = bounds.minY
+        for height in heights { tops.append(y); y += height + spacing }
+        for (subview, spot) in zip(subviews, placements) {
             let x = bounds.minX + CGFloat(spot.column) * (cellWidth + spacing)
-            let y = bounds.minY + CGFloat(spot.row) * (cellHeight + spacing)
             let width = CGFloat(spot.width) * cellWidth + CGFloat(spot.width - 1) * spacing
-            let height = CGFloat(spot.height) * cellHeight + CGFloat(spot.height - 1) * spacing
-            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+            let rows = spot.row..<(spot.row + spot.height)
+            let height = rows.map { heights[$0] }.reduce(0, +) + CGFloat(spot.height - 1) * spacing
+            subview.place(at: CGPoint(x: x, y: tops[spot.row]), anchor: .topLeading,
                           proposal: ProposedViewSize(width: width, height: height))
         }
     }
