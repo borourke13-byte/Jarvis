@@ -36,13 +36,26 @@ enum Vacuum {
 
     /// A part by domain and the end of its entity id; the "_2" the hub adds
     /// to a repeated name counts as the same ending.
+    /// The vacuum's name in entity ids, e.g. "basenment_robot_vacuum".
+    static func stem(_ vacuum: HubEntity) -> String {
+        let id = String(vacuum.entityId.split(separator: ".").last ?? "")
+        return id.hasSuffix("_2") ? String(id.dropLast(2)) : id
+    }
+
+    /// A part by domain and the end of its entity id: the exact id first
+    /// (so "_status" doesn't find "_planner_status"), then any id with that
+    /// ending. The "_2" the hub adds to a repeated name counts as the same id.
     static func part(_ hub: HubStore, _ vacuum: HubEntity, domain: String, suffix: String,
                      platform: String? = nil) -> HubEntity? {
-        parts(hub, vacuum).first { entity in
-            guard entity.domain == domain, platform == nil || hub.platforms[entity.entityId] == platform else { return false }
-            let id = entity.entityId.hasSuffix("_2") ? String(entity.entityId.dropLast(2)) : entity.entityId
-            return id.hasSuffix(suffix) && !entity.isOffline
+        let candidates = parts(hub, vacuum).filter { entity in
+            entity.domain == domain && !entity.isOffline
+                && (platform == nil || hub.platforms[entity.entityId] == platform)
         }
+        func bare(_ entity: HubEntity) -> String {
+            entity.entityId.hasSuffix("_2") ? String(entity.entityId.dropLast(2)) : entity.entityId
+        }
+        let exact = "\(domain).\(stem(vacuum))\(suffix)"
+        return candidates.first { bare($0) == exact } ?? candidates.first { bare($0).hasSuffix(suffix) }
     }
 
     static func number(_ entity: HubEntity?) -> Double? { entity.flatMap { Double($0.state) } }
@@ -117,6 +130,7 @@ enum Vacuum {
     static func shortName(_ entity: HubEntity) -> String {
         var name = entity.name
         for prefix in ["Robot Vacuum ", "Robot vacuum "] where name.hasPrefix(prefix) { name = String(name.dropFirst(prefix.count)) }
+        for suffix in [" Remaining", " remaining"] where name.hasSuffix(suffix) { name = String(name.dropLast(suffix.count)) }
         return name
     }
 
@@ -376,7 +390,7 @@ struct VacuumScreen: View {
                     let totals = [
                         runs.map { "\($0.state) cleans" },
                         hours.flatMap { Vacuum.number($0) }.map { String(format: "%.1f hours", $0) },
-                        area.map { "\($0.state) \($0["unit_of_measurement"]?.string ?? "")" },
+                        area.map { "\($0.state) \(($0["unit_of_measurement"]?.string ?? "").replacingOccurrences(of: "ft²", with: "sq ft"))" },
                     ].compactMap { $0 }
                     if !totals.isEmpty {
                         Text("In all: " + totals.joined(separator: " · "))

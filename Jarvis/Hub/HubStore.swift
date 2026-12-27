@@ -1093,7 +1093,8 @@ final class HubStore {
     /// Cameras with the doorbell first (the one Jarvis shows by default),
     /// then the rest by name.
     var cameras: [HubEntity] {
-        let all = list("camera")
+        // The vacuum's map is a "camera" on the hub; it's on the vacuum screen instead.
+        let all = list("camera").filter { platforms[$0.entityId] != "tapo_rv30" }
         let isDoorbell = { (camera: HubEntity) in
             camera.entityId.localizedCaseInsensitiveContains("doorbell") || camera.name.localizedCaseInsensitiveContains("doorbell")
         }
