@@ -805,16 +805,24 @@ struct LightsTile: View {
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                // Compact buttons so every plug fits (Brian, 2026-12-27): two
-                // across per tile cell, rows at least 44 pt, never taller than 72.
+                // Every light always shows (Brian, 2026-12-27): two across per
+                // tile cell, more across only if rows would get under 24 pt;
+                // buttons shrink to fit, never taller than 72.
                 GeometryReader { space in
-                    let columns = max(1, min(lights.count, max(2, size.width * 2)))
-                    let rowsWanted = Int((Double(lights.count) / Double(columns)).rounded(.up))
-                    let rowsThatFit = max(1, Int((space.size.height + 6) / (44 + 6)))
-                    let rows = min(rowsWanted, rowsThatFit)
-                    let height = min(72, (space.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows))
+                    let count = lights.count
+                    let columns: Int = {
+                        var columns = max(1, min(count, max(2, size.width * 2)))
+                        while columns < count {
+                            let rows = CGFloat((count + columns - 1) / columns)
+                            if rows * 24 + (rows - 1) * 6 <= space.size.height { break }
+                            columns += 1
+                        }
+                        return columns
+                    }()
+                    let rows = (count + columns - 1) / columns
+                    let height = max(20, min(72, (space.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows)))
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-                        ForEach(lights.prefix(rows * columns)) { light in
+                        ForEach(lights) { light in
                             LightButton(entity: light, height: height)
                         }
                     }
@@ -834,13 +842,27 @@ struct LightButton: View {
         Button {
             Task { await hub.call(entity.domain, "toggle", entity: entity.entityId) }
         } label: {
-            VStack(spacing: 3) {
-                Image(systemName: Lighting.symbol(hub, entity))
-                    .font(.system(size: max(14, min(22, height * 0.32))))
-                Text(Lighting.shortName(hub, entity))
-                    .font(.system(size: max(10, min(13, height * 0.2)), weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            Group {
+                if height < 44 {
+                    // Short rows: icon beside the name.
+                    HStack(spacing: 4) {
+                        Image(systemName: Lighting.symbol(hub, entity))
+                            .font(.system(size: 12))
+                        Text(Lighting.shortName(hub, entity))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                } else {
+                    VStack(spacing: 3) {
+                        Image(systemName: Lighting.symbol(hub, entity))
+                            .font(.system(size: max(14, min(22, height * 0.32))))
+                        Text(Lighting.shortName(hub, entity))
+                            .font(.system(size: max(10, min(13, height * 0.2)), weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
