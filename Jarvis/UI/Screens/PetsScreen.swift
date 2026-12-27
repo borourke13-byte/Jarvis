@@ -234,6 +234,11 @@ struct PetsTile: View {
     @State private var weighIns: [Double] = []
 
     /// "Halo:", "Fi:", "Litter-Robot:" in bold light blue (Brian, 2026-12-27).
+    /// First letter up after a label: "Drawer getting full" (Brian, 2026-12-27).
+    private static func capitalized(_ text: String) -> String {
+        text.prefix(1).uppercased() + text.dropFirst()
+    }
+
     private static func source(_ name: String) -> Text {
         Text("\(name): ").bold().foregroundStyle(Theme.accent)
     }
@@ -317,7 +322,7 @@ struct PetsTile: View {
                     : (alerts.first?.lowercased()
                        ?? ([fence.map { "safe in \($0)" } ?? Pets.halo(hub, "sensor", "_safety_status")?.state.lowercased(), haloBattery]
                            .compactMap { $0 }.joined(separator: " · ")))
-                (Self.source("Halo") + Text(line))
+                (Self.source("Halo") + Text(Self.capitalized(line)))
                     .font(.caption)
                     // Same grey as the Fi line when all is well (Brian); red only for an alert.
                     .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.secondary)
@@ -325,8 +330,8 @@ struct PetsTile: View {
                 // A bit of space between the two collars (Brian, 2026-12-27).
                 Color.clear.frame(height: compact ? 3 : 6)
             }
-            (Self.source("Fi") + Text([activity?.lowercased(), steps.map { "\(Int($0).formatted()) steps" }, battery.map { "\(Int($0))%" }]
-                .compactMap { $0 }.joined(separator: " · ")))
+            (Self.source("Fi") + Text(Self.capitalized([activity?.lowercased(), steps.map { "\(Int($0).formatted()) steps" }, battery.map { "\(Int($0))%" }]
+                .compactMap { $0 }.joined(separator: " · "))))
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
                 .lineLimit(2)
@@ -351,7 +356,7 @@ struct PetsTile: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(attention ? Theme.alert : Theme.text)
             }
-            (Self.source("Litter-Robot") + Text([Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · ")))
+            (Self.source("Litter-Robot") + Text(Self.capitalized([Pets.robotStatusText(hub, robot).lowercased(), drawer.map { "drawer \(Int($0))%" }].compactMap { $0 }.joined(separator: " · "))))
                 .font(.caption)
                 .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                 .lineLimit(2)
