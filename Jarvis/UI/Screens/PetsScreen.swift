@@ -122,10 +122,29 @@ struct PetsTile: View {
                     let activity = Pets.part(hub, pet, "_activity_type")?.state
                     let steps = Pets.number(Pets.part(hub, pet, "_daily_steps"))
                     let battery = Pets.number(Pets.part(hub, pet, "_battery_level"))
+                    let light = Pets.part(hub, pet, domain: "light", "_collar_light")
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(FamilyList.petName(pet), systemImage: "pawprint.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.text)
+                        HStack(spacing: 6) {
+                            Label(FamilyList.petName(pet), systemImage: "pawprint.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.text)
+                            Spacer(minLength: 4)
+                            if let light {
+                                // The collar light, moved here from Lights (Brian, 2026-12-27).
+                                let on = light.state == "on"
+                                Button {
+                                    Task { await hub.call("light", "toggle", entity: light.entityId) }
+                                } label: {
+                                    Image(systemName: on ? "lightbulb.fill" : "lightbulb")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .frame(width: 28, height: 28)
+                                        .background(on ? Theme.warm.opacity(0.25) : Theme.raised, in: Circle())
+                                        .foregroundStyle(on ? Theme.warm : Theme.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(on ? "Turn off collar light" : "Turn on collar light")
+                            }
+                        }
                         Text([activity?.capitalized, steps.map { "\(Int($0)) steps" }, battery.map { "collar \(Int($0))%" }]
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)

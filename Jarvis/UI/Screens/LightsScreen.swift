@@ -82,8 +82,13 @@ enum Lighting {
     /// "matter" covers Cync devices joined to the hub through Matter.
     static let switchPlatforms: Set<String> = ["cync", "cync_lights", "matter"]
 
+    /// Room lights. The dog's collar light moved to Pets (Brian, 2026-12-27).
     static func lights(_ hub: HubStore) -> [HubEntity] {
-        hub.list("light").filter { isDevice(hub, $0) }
+        hub.list("light").filter { isDevice(hub, $0) && !isCollar(hub, $0) }
+    }
+
+    static func isCollar(_ hub: HubStore, _ entity: HubEntity) -> Bool {
+        hub.platforms[entity.entityId] == "tryfi" || entity.name.lowercased().contains("collar")
     }
 
     static func switches(_ hub: HubStore) -> [HubEntity] {
