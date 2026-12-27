@@ -88,19 +88,19 @@ struct VacuumTile: View {
                         .foregroundStyle(Theme.secondary)
                 }
                 Spacer(minLength: 0)
-                HStack(spacing: 10) {
+                HStack(alignment: .top, spacing: 12) {
                     if cleaning, Vacuum.supports(vacuum, Vacuum.pauseBit) {
-                        RoundButton(symbol: "pause.fill", label: "Pause", size: 40) {
-                            Task { await hub.call("vacuum", "pause", entity: vacuum.entityId) }
+                        labeled("pause.fill", "Pause") {
+                            await hub.call("vacuum", "pause", entity: vacuum.entityId)
                         }
                     } else {
-                        RoundButton(symbol: "play.fill", label: "Start cleaning", size: 40, tint: Theme.good.opacity(0.3)) {
-                            Task { await hub.call("vacuum", "start", entity: vacuum.entityId) }
+                        labeled("play.fill", "Start", tint: Theme.good.opacity(0.3)) {
+                            await hub.call("vacuum", "start", entity: vacuum.entityId)
                         }
                     }
                     if Vacuum.supports(vacuum, Vacuum.dockBit) {
-                        RoundButton(symbol: "house.fill", label: "Send to dock", size: 40) {
-                            Task { await hub.call("vacuum", "return_to_base", entity: vacuum.entityId) }
+                        labeled("house.fill", "Dock") {
+                            await hub.call("vacuum", "return_to_base", entity: vacuum.entityId)
                         }
                     }
                 }
@@ -108,6 +108,17 @@ struct VacuumTile: View {
             }
         } else {
             QuietTile(text: "Robot vacuum isn't on the hub yet")
+        }
+    }
+    /// A round button with its word underneath (Brian, 2026-12-27).
+    private func labeled(_ symbol: String, _ label: String, tint: Color = Theme.raised,
+                         action: @escaping () async -> Void) -> some View {
+        VStack(spacing: 3) {
+            RoundButton(symbol: symbol, label: label, size: 36, tint: tint) { Task { await action() } }
+            Text(label)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
         }
     }
 }
@@ -179,7 +190,7 @@ struct VacuumScreen: View {
                     .disabled(vacuum.isOffline)
                 }
             }
-            Text("Cleaning by room isn't offered by the hub for this vacuum; use the Tapo app for rooms and maps.")
+            Text("The hub doesn't get this vacuum's map, cleaning progress or rooms; those are in the Tapo app.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
         } else {
