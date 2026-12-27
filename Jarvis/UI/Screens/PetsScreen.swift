@@ -214,21 +214,31 @@ struct PetsTile: View {
                                 .accessibilityLabel(on ? "Turn off collar light" : "Turn on collar light")
                             }
                         }
-                        Text([activity?.capitalized, steps.map { "\(Int($0)) steps" }, battery.map { "collar \(Int($0))%" }]
+                        // Halo line first (mockup): safe in <fence> · battery, or the breach.
+                        if Halo.present(hub) {
+                            let breached = Halo.breached(hub)
+                            let alerts = Pets.haloAlerts(hub)
+                            let haloBattery = Pets.number(Pets.halo(hub, "sensor", "_battery")).map { "\(Int($0.rounded()))%" }
+                            let fence = Halo.fence(hub)
+                            let line = breached
+                                ? "outside the fence\(Halo.ago(Halo.breachTime(hub)).map { " · \($0)" } ?? "")"
+                                : (alerts.first?.lowercased()
+                                   ?? ([fence.map { "safe in \($0)" } ?? Pets.halo(hub, "sensor", "_safety_status")?.state.lowercased(), haloBattery]
+                                       .compactMap { $0 }.joined(separator: " · ")))
+                            Text("Halo: \(line)")
+                                .font(.caption)
+                                .foregroundStyle(breached || !alerts.isEmpty ? Theme.alert : Theme.good)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        Text("Fi: " + [activity?.lowercased(), steps.map { "\(Int($0).formatted()) steps" }, battery.map { "\(Int($0))%" }]
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(Theme.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
-                        if let safety = Pets.halo(hub, "sensor", "_safety_status")?.state {
-                            let alerts = Pets.haloAlerts(hub)
-                            Text(alerts.first.map { "Halo: \($0)" }
-                                 ?? (["Halo: \(safety)", Pets.halo(hub, "sensor", "_location_status")?.state]
-                                     .compactMap { $0 }.joined(separator: " · ")))
-                                .font(.caption)
-                                .foregroundStyle(alerts.isEmpty ? Theme.secondary : Theme.alert)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                        if Halo.breached(hub) {
+                            CallHomeButton(compact: true).padding(.top, 4)
                         }
                     }
                 }
@@ -257,25 +267,61 @@ struct PetsScreen: View {
     @Environment(HubStore.self) private var hub
 
     var body: some View {
-        ForEach(Pets.collars(hub)) { pet in
-            collarPanel(pet)
+        let collars = Pets.collars(hub)
+        // Benji wears both collars (Brian, 2026-12-27): his section has the
+        // Halo part on top and the Fi readings below, each labeled.
+        if let first = collars.first {
+            Text(FamilyList.petName(first)).font(.title2.weight(.bold)).foregroundStyle(Theme.text)
+            if Halo.present(hub) {
+                Text("Wears two collars. Each reading says which collar it comes from.")
+                    .font(.subheadline).foregroundStyle(Theme.secondary)
+                breachBanner(name: FamilyList.petName(first))
+                haloPanel
+            }
+            collarPanel(first)
+            ForEach(collars.dropFirst()) { pet in collarPanel(pet) }
+        } else if Halo.present(hub) {
+            breachBanner(name: "Benji")
+            haloPanel
         }
         if let robot = Pets.litterRobot(hub) {
             robotPanel(robot)
         }
-        if Pets.halo(hub).isEmpty {
+        if !Halo.present(hub) {
             NotConnectedNote(title: "Halo collar isn't on the hub yet",
                              detail: "It will show here once the Halo connector signs in.")
-        } else {
-            haloPanel
         }
     }
 
-    /// Benji's Halo collar: safety, battery, today's activity and problems.
+    @ViewBuilder
+    private func breachBanner(name: String) -> some View {
+        if Halo.breached(hub) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle").font(.title3).foregroundStyle(Theme.alert)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Halo.leftText(hub, name: name)).font(.subheadline.weight(.bold)).foregroundStyle(Theme.text)
+                    Text("Halo reported it \(Halo.ago(Halo.breachTime(hub)) ?? "recently"). The hub checks Halo every few minutes, so this can lag. Halo's own app alerts are faster.")
+                        .font(.caption).foregroundStyle(Theme.heading)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.alert.opacity(0.16), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.alert.opacity(0.5)))
+        }
+    }
+
+    /// Benji's Halo collar (approved mockup): safety, map, call home, readings.
     private var haloPanel: some View {
-        let safety = Pets.halo(hub, "sensor", "_safety_status")?.state
-        let location = Pets.halo(hub, "sensor", "_location_status")?.state
-        let fence = Pets.halo(hub, "sensor", "_current_fence")?.state
+        let breached = Halo.breached(hub)
+        let alerts = Pets.haloAlerts(hub)
+        let fence = Halo.fence(hub)
+        let safetyColor = breached || !alerts.isEmpty ? Theme.alert : Theme.good
+        let safety = breached ? "Outside the fence" : (Pets.halo(hub, "sensor", "_safety_status")?.state ?? "–")
+        let reported = Halo.ago(Halo.reported(hub)).map { "reported \($0)" }
+        let sub = breached
+            ? [Halo.lastFence.map { "Left \($0) fence" }, reported].compactMap { $0 }.joined(separator: " · ")
+            : [fence.map { "In \($0) fence" } ?? Pets.halo(hub, "sensor", "_location_status")?.state, reported].compactMap { $0 }.joined(separator: " · ")
         let battery = Pets.number(Pets.halo(hub, "sensor", "_battery"))
         let runtime = Pets.number(Pets.halo(hub, "sensor", "_battery_runtime"))
         let charging = Pets.halo(hub, "sensor", "_battery_status")?.state
@@ -285,31 +331,33 @@ struct PetsScreen: View {
         let active = Pets.number(Pets.halo(hub, "sensor", "_activity_duration"))
         let activity = Pets.halo(hub, "sensor", "_last_reported_activity")?.state
         let connection = Pets.halo(hub, "sensor", "_connection_type")?.state
-        let walking = Pets.haloOn(hub, "_active_walk")
-        let alerts = Pets.haloAlerts(hub)
         return VStack(alignment: .leading, spacing: Theme.gap) {
-            SectionTitle(text: "Halo collar")
-            Panel(padding: 20) {
+            SectionTitle(text: "From the Halo collar")
+            Panel(padding: 16) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 14) {
-                        Image(systemName: alerts.isEmpty ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(alerts.isEmpty ? Theme.good : Theme.alert)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(safety ?? "–").font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
-                            Text([location, fence.map { "fence: \($0)" }, walking ? "on a walk" : nil]
-                                .compactMap { $0 }.joined(separator: " · "))
-                                .foregroundStyle(Theme.secondary)
+                    HStack(spacing: 12) {
+                        Image(systemName: "shield")
+                            .font(.system(size: 32, weight: .semibold))
+                            .foregroundStyle(safetyColor)
+                            .shadow(color: safetyColor, radius: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(safety).font(.title2.weight(.bold)).foregroundStyle(safetyColor)
+                            if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(Theme.secondary) }
                         }
                     }
-                    ForEach(alerts, id: \.self) { alert in
+                    ForEach(alerts.filter { $0 != "Outside the fence" }, id: \.self) { alert in
                         Label(alert, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert)
                     }
+                    HaloMap().frame(height: 250)
+                    CallHomeButton()
+                    Divider().overlay(Color.white.opacity(0.06))
                     if let battery {
-                        fact("Collar battery", "\(Int(battery.rounded()))%"
+                        fact("Halo battery", "\(Int(battery.rounded()))%"
                              + (runtime.map { ", about \(Int($0.rounded())) h left" } ?? "")
                              + (charging == "Charging" ? ", charging" : ""))
                     }
+                    if let connection { fact("Connected by", connection) }
+                    fact("Current fence", fence ?? "None")
                     if let walks {
                         let goal = walks["goal"]?.double
                         fact("Walks today", walks.state + (goal.map { " of \(Int($0))" } ?? ""))
@@ -318,9 +366,9 @@ struct PetsScreen: View {
                     if let distance { fact("Distance today", Pets.feet(distance)) }
                     if let active { fact("Active time", Pets.hours(active)) }
                     if let activity { fact("Last activity", Pets.words(activity)) }
-                    if let connection { fact("Connected by", connection) }
                 }
             }
+            .shadow(color: safetyColor.opacity(0.25), radius: 18)
         }
     }
 
@@ -333,7 +381,7 @@ struct PetsScreen: View {
         let lost = Pets.part(hub, pet, domain: "select", "_lost_mode")?.state
         let light = Pets.part(hub, pet, domain: "light", "_collar_light")
         return VStack(alignment: .leading, spacing: Theme.gap) {
-            SectionTitle(text: "\(FamilyList.petName(pet)) · Fi collar")
+            SectionTitle(text: Halo.present(hub) ? "From the Fi collar" : "\(FamilyList.petName(pet)) · Fi collar")
             Panel(padding: 20) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
@@ -341,10 +389,10 @@ struct PetsScreen: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text((Pets.part(hub, pet, "_activity_type")?.state ?? "–").capitalized)
                                 .font(.title2.weight(.semibold)).foregroundStyle(Theme.text)
-                            Text(place.flatMap { ["unknown", "unavailable", ""].contains($0) ? nil : $0 }
+                            Text("Fi location: " + (place.flatMap { ["unknown", "unavailable", ""].contains($0) ? nil : $0 }
                                  ?? (pet.state == "home" ? "Home"
                                      : (Pets.part(hub, pet, "_current_place_address")?.state).flatMap { ["unknown", "unavailable", ""].contains($0) ? nil : $0 }
-                                     ?? "Away from home"))
+                                     ?? "Away from home")))
                                 .foregroundStyle(Theme.secondary)
                         }
                         Spacer()
@@ -367,7 +415,7 @@ struct PetsScreen: View {
                     if let walk = Pets.part(hub, pet, "_last_completed_walk"), let date = HubDate.parse(walk.state) {
                         fact("Last walk", date.formatted(date: .abbreviated, time: .shortened))
                     }
-                    if let battery { fact("Collar battery", "\(Int(battery))%\(charging ? ", charging" : "")") }
+                    if let battery { fact("Fi battery", "\(Int(battery))%\(charging ? ", charging" : "")") }
                     if let link = Pets.part(hub, pet, "_connected_to")?.state { fact("Connected to", link.capitalized) }
                     if let light {
                         let on = light.state == "on"

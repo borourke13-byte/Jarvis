@@ -792,6 +792,18 @@ final class HubStore {
     }
 
     /// Ask the hub to do something, such as turning on a light.
+    /// Like call, but hands the hub's refusal back to the caller (the Halo
+    /// call-home button shows it).
+    func callChecked(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async throws {
+        try await request([
+            "type": "call_service",
+            "domain": .string(domain),
+            "service": .string(service),
+            "target": ["entity_id": .string(entity)],
+            "service_data": .object(data),
+        ])
+    }
+
     func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async {
         do {
             try await request([
