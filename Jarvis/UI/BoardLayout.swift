@@ -25,6 +25,17 @@ final class BoardArrangement {
     private(set) var tiles: [TileConfig]
 
     private init() {
+        // Copying a layout from another device: launched with
+        // "-JarvisImportLayout <base64 of that device's saved layout>", the
+        // layout is saved here as if arranged on this device.
+        if let text = UserDefaults.standard.string(forKey: "JarvisImportLayout"),
+           let data = Data(base64Encoded: text),
+           (try? JSONDecoder().decode([TileConfig].self, from: data)) != nil {
+            UserDefaults.standard.set(data, forKey: Self.key)
+            for done in ["jarvis.board.camerasRestored.v1", "jarvis.board.petsSize.v2"] {
+                UserDefaults.standard.set(true, forKey: done)
+            }
+        }
         var saved: [TileConfig] = []
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode([TileConfig].self, from: data) {
