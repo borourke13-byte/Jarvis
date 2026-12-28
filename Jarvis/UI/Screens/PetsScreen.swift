@@ -122,6 +122,31 @@ enum Pets {
         }
     }
 
+    /// Walks Fi finished today: each finished walk changes the "last completed
+    /// walk" sensor to that walk's end time, so its history since midnight
+    /// lists today's walks. Benji's Halo comes off for walks, so Fi is the
+    /// source for walks (Brian, 2026-12-27). Nil when the history can't be read.
+    static func fiWalksToday(_ hub: HubStore, _ pet: HubEntity) async -> Int? {
+        guard let sensor = part(hub, pet, "_last_completed_walk") else { return nil }
+        let midnight = Calendar.current.startOfDay(for: Date())
+        guard let data = try? await hub.restGet("api/history/period/\(midnight.ISO8601Format())", query: [
+            URLQueryItem(name: "filter_entity_id", value: sensor.entityId),
+            URLQueryItem(name: "end_time", value: Date().ISO8601Format()),
+            URLQueryItem(name: "significant_changes_only", value: "0"),
+            URLQueryItem(name: "minimal_response", value: nil),
+            URLQueryItem(name: "no_attributes", value: nil),
+        ]), let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
+        let rows = json.array?.first?.array ?? []
+        var ends = Set<String>()
+        for row in rows {
+            guard let text = row["state"]?.string, let end = HubDate.parse(text), end >= midnight else { continue }
+            ends.insert(text)
+        }
+        // The current reading too, in case the history is empty.
+        if let end = HubDate.parse(sensor.state), end >= midnight { ends.insert(sensor.state) }
+        return ends.count
+    }
+
     private static func writeWeightCheck(_ note: String) {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
         let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
@@ -372,6 +397,7 @@ struct PetsTile: View {
 
 struct PetsScreen: View {
     @Environment(HubStore.self) private var hub
+    @State private var fiWalks: Int?
 
     var body: some View {
         let collars = Pets.collars(hub)
@@ -386,6 +412,9 @@ struct PetsScreen: View {
                 haloPanel
             }
             collarPanel(first)
+                .task(id: Pets.part(hub, first, "_last_completed_walk")?.state) {
+                    fiWalks = await Pets.fiWalksToday(hub, first)
+                }
             ForEach(collars.dropFirst()) { pet in collarPanel(pet) }
         } else if Halo.present(hub) {
             breachBanner(name: "Benji")
@@ -432,7 +461,6 @@ struct PetsScreen: View {
         let battery = Pets.number(Pets.halo(hub, "sensor", "_battery"))
         let runtime = Pets.number(Pets.halo(hub, "sensor", "_battery_runtime"))
         let charging = Pets.halo(hub, "sensor", "_battery_status")?.state
-        let walks = Pets.halo(hub, "sensor", "_walks_today")
         let outdoor = Pets.number(Pets.halo(hub, "sensor", "_outdoor_time"))
         let distance = Pets.number(Pets.halo(hub, "sensor", "_distance_traveled"))
         let active = Pets.number(Pets.halo(hub, "sensor", "_activity_duration"))
@@ -465,10 +493,6 @@ struct PetsScreen: View {
                     }
                     if let connection { fact("Connected by", connection) }
                     fact("Current fence", fence ?? "None")
-                    if let walks {
-                        let goal = walks["goal"]?.double
-                        fact("Walks today", walks.state + (goal.map { " of \(Int($0))" } ?? ""))
-                    }
                     if let outdoor { fact("Time outdoors", Pets.hours(outdoor)) }
                     if let distance { fact("Distance today", Pets.feet(distance)) }
                     if let active { fact("Active time", Pets.hours(active)) }
@@ -519,8 +543,15 @@ struct PetsScreen: View {
                     }
                     if let sleep = Pets.number(Pets.part(hub, pet, "_daily_sleep")) { fact("Sleep", Pets.hours(sleep)) }
                     if let nap = Pets.number(Pets.part(hub, pet, "_daily_nap")) { fact("Naps", Pets.hours(nap)) }
-                    if let walk = Pets.part(hub, pet, "_last_completed_walk"), let date = HubDate.parse(walk.state) {
-                        fact("Last walk", date.formatted(date: .abbreviated, time: .shortened))
+                    // Walks come from Fi: Benji's Halo comes off for walks (Brian, 2026-12-27).
+                    if let fiWalks { fact("Walks today", "\(fiWalks)") }
+                    if let walk = Pets.part(hub, pet, "_last_completed_walk"), let end = HubDate.parse(walk.state) {
+                        let start = walk["started_at"]?.string.flatMap { HubDate.parse($0) }
+                        let minutes = start.map { max(1, Int(end.timeIntervalSince($0) / 60)) }
+                        let miles = walk["distance_m"]?.double.map { $0 / 1609.344 }
+                        fact("Last walk", [end.formatted(date: .abbreviated, time: .shortened),
+                                           minutes.map { "\($0) min" },
+                                           miles.map { String(format: "%.1f mi", $0) }].compactMap { $0 }.joined(separator: " · "))
                     }
                     if let battery { fact("Fi battery", "\(Int(battery))%\(charging ? ", charging" : "")") }
                     if let link = Pets.part(hub, pet, "_connected_to")?.state { fact("Connected to", link.capitalized) }
