@@ -222,21 +222,30 @@ struct WeatherScreen: View {
 
 struct CamerasScreen: View {
     @Environment(HubStore.self) private var hub
-    /// Only one live stream at a time, to spare the battery cameras.
-    @State private var watching: String?
+    /// Every camera that can stream goes live when the screen opens
+    /// (Brian, 2026-12-28), and stops when he leaves it.
+    @State private var watching: Set<String> = []
     /// Shown for a minute after someone presses the doorbell.
     @State private var ringBanner = false
 
     var body: some View {
         content
-            .onAppear { answer(hub.doorbellRing) }
+            .onAppear {
+                watching = Set(hub.cameras.filter { hub.liveOnlyCameras.contains($0.entityId) && !$0.isOffline }.map(\.entityId))
+                answer(hub.doorbellRing)
+            }
+            .onDisappear { watching = [] }
+            // The hub's camera list can arrive after the screen opens.
+            .onChange(of: hub.liveOnlyCameras) { old, new in
+                watching.formUnion(hub.cameras.filter { new.subtracting(old).contains($0.entityId) && !$0.isOffline }.map(\.entityId))
+            }
             .onChange(of: hub.doorbellRing) { _, ring in answer(ring) }
     }
 
     /// Starts the doorbell's live view and shows the banner for a recent press.
     private func answer(_ ring: HubStore.DoorbellRing?) {
         guard let ring, Date().timeIntervalSince(ring.at) < 60 else { return }
-        if let camera = ring.camera, hub.liveOnlyCameras.contains(camera) { watching = camera }
+        if let camera = ring.camera, hub.liveOnlyCameras.contains(camera) { watching.insert(camera) }
         ringBanner = true
         Task {
             try? await Task.sleep(nanoseconds: 60_000_000_000)
@@ -267,11 +276,11 @@ struct CamerasScreen: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: Theme.gap)], spacing: Theme.gap) {
                 ForEach(cameras) { camera in
                     VStack(alignment: .leading, spacing: 8) {
-                        if watching == camera.entityId {
+                        if watching.contains(camera.entityId) {
                             CameraLiveView(entity: camera)
                         } else {
                             Button {
-                                if hub.liveOnlyCameras.contains(camera.entityId) && !camera.isOffline { watching = camera.entityId }
+                                if hub.liveOnlyCameras.contains(camera.entityId) && !camera.isOffline { watching.insert(camera.entityId) }
                             } label: {
                                 CameraPicture(entity: camera, refreshSeconds: 10)
                             }
@@ -282,8 +291,8 @@ struct CamerasScreen: View {
                             Text(camera.name).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text)
                             if camera.isOffline { OfflineBadge() }
                             Spacer()
-                            if watching == camera.entityId {
-                                Button("Stop") { watching = nil }
+                            if watching.contains(camera.entityId) {
+                                Button("Stop") { watching.remove(camera.entityId) }
                                     .buttonStyle(.bordered)
                             }
                         }
@@ -291,7 +300,7 @@ struct CamerasScreen: View {
                 }
             }
             Text(cameras.contains(where: { hub.liveOnlyCameras.contains($0.entityId) })
-                 ? "Tap a camera to watch it live. One at a time, to save the battery cameras' charge."
+                 ? "Live while this screen is open; leaving it stops the video. Live video uses the battery cameras' charge faster. Cameras without live video refresh every 10 seconds."
                  : "Pictures refresh every 10 seconds.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
