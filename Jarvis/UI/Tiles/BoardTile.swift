@@ -266,7 +266,7 @@ struct ClimateDetails: View {
                     Label("\(Int(humidity))%", systemImage: "humidity")
                 }
                 if let preset = thermostat["preset_mode"]?.string, !preset.isEmpty, preset != "none" {
-                    Text(preset.capitalized)
+                    Text(Climate.presetName(preset))
                 }
             }
             .font(.subheadline)

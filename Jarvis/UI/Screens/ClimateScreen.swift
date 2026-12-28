@@ -11,7 +11,11 @@ struct ClimateScreen: View {
         ForEach(thermostats) { thermostat in
             ThermostatPanel(entity: thermostat)
         }
-        let sensors = hub.list("sensor").filter { $0["device_class"]?.string == "temperature" || $0["device_class"]?.string == "humidity" }
+        // The weather service's readings live on the Weather screen, not here (Brian, 2026-12-28).
+        let sensors = hub.list("sensor").filter {
+            ($0["device_class"]?.string == "temperature" || $0["device_class"]?.string == "humidity")
+                && hub.platforms[$0.entityId] != "nws"
+        }
         if !sensors.isEmpty {
             SectionTitle(text: "Sensors")
             Panel {
@@ -72,7 +76,7 @@ struct ThermostatPanel: View {
                 }
                 let presets = entity["preset_modes"]?.stringArray ?? []
                 if !presets.isEmpty {
-                    choiceRow(title: "Comfort setting", options: presets, current: entity["preset_mode"]?.string ?? "", label: { $0.capitalized }) { preset in
+                    choiceRow(title: "Comfort setting", options: presets, current: entity["preset_mode"]?.string ?? "", label: { Climate.presetName($0) }) { preset in
                         Task { await hub.call("climate", "set_preset_mode", entity: entity.entityId, data: ["preset_mode": .string(preset)]) }
                     }
                 }
@@ -154,6 +158,17 @@ struct ThermostatPanel: View {
         case "heat_cool": return "Heat and cool"
         case "fan_only": return "Fan only"
         default: return mode.capitalized
+        }
+    }
+}
+
+enum Climate {
+    /// The ecobee comfort setting's name in Jarvis. Only the label changes;
+    /// the ecobee keeps its own name (Brian, 2026-12-28: "Vacation").
+    static func presetName(_ preset: String) -> String {
+        switch preset.lowercased() {
+        case "away_indefinitely": return "Vacation"
+        default: return preset.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
 }
