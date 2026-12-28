@@ -635,7 +635,7 @@ final class HubStore {
                     return " | \(key)=\(text)"
                 }.joined()
                 : ""
-            let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor"].contains(entity.domain)
+            let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor", "lock", "button", "switch"].contains(entity.domain)
                 && !entity.entityId.hasSuffix("_car")) || entity.domain == "media_player"
                 || platform.localizedCaseInsensitiveContains("myq")
                 || isVacuumPart
@@ -791,7 +791,6 @@ final class HubStore {
         Task { try? await request(["type": "unsubscribe_events", "subscription": .int(id)]) }
     }
 
-    /// Ask the hub to do something, such as turning on a light.
     /// Like call, but hands the hub's refusal back to the caller (the Halo
     /// call-home button shows it).
     func callChecked(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async throws {
@@ -804,7 +803,10 @@ final class HubStore {
         ])
     }
 
-    func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async {
+    /// Ask the hub to do something, such as turning on a light.
+    /// Returns what went wrong, or nil when the hub carried it out.
+    @discardableResult
+    func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async -> String? {
         do {
             try await request([
                 "type": "call_service",
@@ -813,8 +815,11 @@ final class HubStore {
                 "target": ["entity_id": .string(entity)],
                 "service_data": .object(data),
             ])
+            return nil
         } catch {
-            lastReply = "That didn't work: \(Self.describe(error))"
+            let problem = Self.describe(error)
+            lastReply = "That didn't work: \(problem)"
+            return problem
         }
     }
 

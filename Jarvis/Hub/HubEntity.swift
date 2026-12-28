@@ -23,6 +23,11 @@ struct HubEntity: Identifiable, Hashable {
         state == "unavailable" || state == "unknown"
     }
 
+    /// Whether the hub will take a command for it. "unknown" is fine: a lock
+    /// whose car never reports locked or unlocked, and a button that hasn't
+    /// been pressed yet, both say "unknown" and still work.
+    var takesCommands: Bool { state != "unavailable" }
+
     var isOn: Bool {
         switch state {
         case "on", "playing", "paused", "idle", "heat", "cool", "heat_cool", "auto", "open":
