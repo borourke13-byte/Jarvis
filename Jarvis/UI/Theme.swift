@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// The dark "Glow" look Brian picked (tile option A, 2026-12-01): glassy
-/// tiles on a near-black ground, each lit softly in the color of its state.
+/// Look A, "Glass over dusk" (Brian, 2026-12-28): a dark dusk backdrop with
+/// soft colored glows; tiles in a standard frosted material (content layer);
+/// Liquid Glass only on controls and navigation, as Apple's HIG asks.
+/// Tiles still glow softly in the color of their state (tile option A).
 enum Theme {
-    static let ground = Color(hex: 0x0A0F15)
-    static let tile = Color(hex: 0x1C2632).opacity(0.72)
+    static let ground = Color(hex: 0x0B1020)
+    /// The tint laid over the frosted material on tiles and panels.
+    static let tile = Color(red: 22 / 255, green: 26 / 255, blue: 38 / 255).opacity(0.55)
     /// The faint light edge around each tile.
-    static let edge = Color.white.opacity(0.06)
+    static let edge = Color.white.opacity(0.10)
     /// Tile headings.
     static let heading = Color(hex: 0xC9D6E3)
     static let raised = Color(hex: 0x253040)
@@ -17,7 +20,7 @@ enum Theme {
     static let good = Color(hex: 0x6FD39B)
     static let alert = Color(hex: 0xE8837A)
 
-    static let corner: CGFloat = 22
+    static let corner: CGFloat = 26
     static let gap: CGFloat = 14
 }
 
@@ -103,8 +106,56 @@ struct Panel<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+            .background(TileSurface(), in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
+    }
+}
+
+/// The dusk behind everything: deep blue with a blue glow top left, rose on
+/// the right and warm orange at the bottom (Look A).
+struct DuskBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = max(geometry.size.width, geometry.size.height)
+            ZStack {
+                Theme.ground
+                if !reduceTransparency {
+                    RadialGradient(colors: [Color(hex: 0x3B4C8C).opacity(0.85), .clear],
+                                   center: UnitPoint(x: 0.15, y: 0.05), startRadius: 0, endRadius: size * 0.6)
+                    RadialGradient(colors: [Color(hex: 0xA8546B).opacity(0.7), .clear],
+                                   center: UnitPoint(x: 0.95, y: 0.3), startRadius: 0, endRadius: size * 0.45)
+                    RadialGradient(colors: [Color(hex: 0xE39A4F).opacity(0.6), .clear],
+                                   center: UnitPoint(x: 0.5, y: 1.05), startRadius: 0, endRadius: size * 0.55)
+                }
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// A tile's or panel's surface: frosted material with a dark tint, or solid
+/// when Reduce Transparency is on.
+struct TileSurface: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        if reduceTransparency {
+            Color(hex: 0x1A1F2C)
+        } else {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Theme.tile
+            }
+        }
+    }
+}
+
+extension View {
+    /// Liquid Glass for controls and navigation only (never tiles or content).
+    func jarvisGlass<S: Shape>(_ shape: S, interactive: Bool = true, tint: Color? = nil) -> some View {
+        glassEffect(interactive ? Glass.regular.tint(tint).interactive() : Glass.regular.tint(tint), in: shape)
     }
 }
 
@@ -146,7 +197,8 @@ struct RoundButton: View {
     let symbol: String
     let label: String
     var size: CGFloat = 52
-    var tint: Color = Theme.raised
+    /// A colored tint for the glass (e.g. a lit power button); nil is clear glass.
+    var tint: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -154,8 +206,8 @@ struct RoundButton: View {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.38, weight: .semibold))
                 .frame(width: size, height: size)
-                .background(tint, in: Circle())
                 .foregroundStyle(Theme.text)
+                .jarvisGlass(Circle(), tint: tint == Theme.raised ? nil : tint)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

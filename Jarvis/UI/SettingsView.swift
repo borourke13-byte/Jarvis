@@ -116,7 +116,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
-        .background(Theme.ground)
+        .background(DuskBackdrop())
         .navigationTitle("Settings")
         .onAppear {
             address = hub.settings.address

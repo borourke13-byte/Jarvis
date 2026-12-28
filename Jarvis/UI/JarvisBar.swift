@@ -27,8 +27,7 @@ struct JarvisBar: View {
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .frame(height: 36)
-                                .background(Theme.accent.opacity(0.2), in: Capsule())
-                                .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1))
+                                .glassEffect(.regular.tint(Theme.accent.opacity(0.35)).interactive(), in: Capsule())
                                 .foregroundStyle(Theme.text)
                                 .disabled(sending)
                         }
@@ -44,7 +43,7 @@ struct JarvisBar: View {
                         Image(systemName: "keyboard.chevron.compact.down")
                             .font(.title3)
                             .frame(width: 44, height: 44)
-                            .background(Theme.raised, in: Circle())
+                            .glassEffect(.regular.interactive(), in: Circle())
                             .foregroundStyle(Theme.text)
                     }
                     .buttonStyle(.plain)
@@ -62,31 +61,37 @@ struct JarvisBar: View {
                     .onSubmit(send)
                     .padding(.horizontal, 14)
                     .frame(height: 44)
-                    .background(Theme.raised, in: Capsule())
+                    .glassEffect(.regular.interactive(), in: Capsule())
                     .foregroundStyle(Theme.text)
                     .disabled(hub.status != .connected)
                 Button(action: send) {
                     Image(systemName: sending ? "ellipsis" : "arrow.up")
                         .font(.headline)
                         .frame(width: 44, height: 44)
-                        .background(Theme.accent, in: Circle())
-                        .foregroundStyle(Theme.ground)
+                        .foregroundStyle(.white)
+                        .glassEffect(.regular.tint(Theme.accent).interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(text.isEmpty || sending || hub.status != .connected)
                 .accessibilityLabel("Send to Jarvis")
             }
         }
+        #if os(iOS)
+        // On iPhone it floats above the tab bar as a glass panel.
+        .padding(12)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        #else
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
-        .background(Theme.tile)
+        .background(.bar)
+        #endif
     }
 
     private var micPlaceholder: some View {
         Image(systemName: "mic.slash")
             .font(.title3)
             .frame(width: 44, height: 44)
-            .background(Theme.raised, in: Circle())
+            .glassEffect(.regular, in: Circle())
             .foregroundStyle(Theme.secondary)
             .accessibilityLabel("Voice arrives in a later version")
             .help("Voice arrives in a later version")

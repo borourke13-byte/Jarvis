@@ -49,7 +49,7 @@ struct BoardTile: View {
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background {
             ZStack(alignment: .topTrailing) {
-                Theme.tile
+                TileSurface()
                 if area == .weather, let weather = hub.weatherEntity {
                     WeatherBackdrop(condition: weather.state)
                 }
@@ -358,17 +358,19 @@ struct TileStepButton: View {
     var filled = false
     var size: CGFloat = 44
     let action: () -> Void
+    @State private var tapCount = 0
 
     var body: some View {
-        Button(action: action) {
+        Button { tapCount += 1; action() } label: {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .frame(width: size, height: size)
-                .background(filled ? Theme.warm : Color.white.opacity(0.08), in: Circle())
-                .foregroundStyle(filled ? Theme.ground : Theme.text)
+                .foregroundStyle(Theme.text)
+                .jarvisGlass(Circle(), tint: filled ? Theme.warm.opacity(0.6) : nil)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .sensoryFeedback(.increase, trigger: tapCount)
     }
 }
 

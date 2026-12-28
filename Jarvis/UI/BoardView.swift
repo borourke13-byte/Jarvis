@@ -58,7 +58,7 @@ struct BoardView: View {
                 .padding(20)
             }
         }
-        .background(Theme.ground)
+        .background(DuskBackdrop())
     }
 
     /// On the iPhone the Pets tile is one row whose height fits its text,
@@ -189,7 +189,13 @@ struct BoardView: View {
             Spacer()
             // While editing, Done stays at the top where it's easy to reach.
             if editing { editButton }
+            #if os(iOS)
+            // Settings has its own tab on iPhone; the bell lists alerts.
+            AlertBell()
+            #else
+            AlertBell()
             settingsButton
+            #endif
         }
     }
 
@@ -220,7 +226,7 @@ struct BoardView: View {
                 Image(systemName: "gearshape")
                     .font(.headline)
                     .frame(width: 44, height: 44)
-                    .background(Theme.raised, in: Circle())
+                    .jarvisGlass(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")

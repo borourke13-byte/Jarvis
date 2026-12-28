@@ -70,9 +70,21 @@ struct ThermostatPanel: View {
 
                 let modes = entity["hvac_modes"]?.stringArray ?? []
                 if !modes.isEmpty {
-                    choiceRow(title: "Mode", options: modes, current: entity.state, label: modeName) { mode in
-                        Task { await hub.call("climate", "set_hvac_mode", entity: entity.entityId, data: ["hvac_mode": .string(mode)]) }
+                    // Heat / Cool / Off as one segmented control (Look A).
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Mode").font(.subheadline).foregroundStyle(Theme.secondary)
+                        Picker("Mode", selection: Binding(
+                            get: { entity.state },
+                            set: { mode in
+                                Task { await hub.call("climate", "set_hvac_mode", entity: entity.entityId, data: ["hvac_mode": .string(mode)]) }
+                            })) {
+                            ForEach(modes, id: \.self) { Text(modeName($0)).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.large)
                     }
+                    .disabled(entity.isOffline)
                 }
                 let presets = entity["preset_modes"]?.stringArray ?? []
                 if !presets.isEmpty {
@@ -142,8 +154,8 @@ struct ThermostatPanel: View {
                                 .font(.subheadline.weight(.medium))
                                 .padding(.horizontal, 16)
                                 .frame(height: 44)
-                                .background(option == current ? Theme.accent : Theme.raised, in: Capsule())
-                                .foregroundStyle(option == current ? Theme.ground : Theme.text)
+                                .foregroundStyle(Theme.text)
+                                .jarvisGlass(Capsule(), tint: option == current ? Theme.accent.opacity(0.6) : nil)
                         }
                         .buttonStyle(.plain)
                     }

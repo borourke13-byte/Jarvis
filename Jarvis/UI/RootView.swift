@@ -7,12 +7,14 @@ struct RootView: View {
     @AppStorage("greetingName") private var greetingName = ""
     @AppStorage("speakGreeting") private var speakGreeting = true
     @AppStorage("sayNameAs") private var sayNameAs = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if os(macOS)
     @State private var selection: SidebarItem? = .board
     #else
-    @State private var path: [Area] = []
-    @State private var showingSettings = false
+    @State private var tab: JarvisTab = .home
+    @State private var sheetArea: Area?
+    @State private var showingAsk = false
     #endif
 
     var body: some View {
@@ -30,8 +32,8 @@ struct RootView: View {
                 selection = .area(.cameras)
                 #else
                 guard scenePhase == .active else { return }
-                showingSettings = false
-                if path.last != .cameras { path = [.cameras] }
+                sheetArea = nil
+                tab = .cameras
                 #endif
             }
             .onAppear(perform: applyKeepScreenOn)
@@ -88,47 +90,76 @@ struct RootView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 JarvisBar()
             }
-            .background(Theme.ground)
+            .background(DuskBackdrop())
         }
         #else
-        NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                BoardView(open: { path.append($0) }, openSettings: { showingSettings = true })
-                JarvisBar()
-            }
-            .background(Theme.ground.ignoresSafeArea())
-            .scrollDismissesKeyboard(.immediately)
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Area.self) { area in
-                VStack(spacing: 0) {
-                    AreaScreen(area: area)
-                    JarvisBar()
+        // Look A: the dusk backdrop, the chosen tab's page, and a floating
+        // Liquid Glass tab bar with a separate round Jarvis button.
+        ZStack(alignment: .bottom) {
+            DuskBackdrop()
+            Group {
+                switch tab {
+                case .home:
+                    BoardView(open: { sheetArea = $0 }, openSettings: { tab = .settings })
+                case .cameras:
+                    tabPage(.cameras)
+                case .family:
+                    tabPage(.family)
+                case .settings:
+                    NavigationStack {
+                        SettingsView()
+                            .navigationTitle("Settings")
+                    }
                 }
-                .background(Theme.ground.ignoresSafeArea())
-                .scrollDismissesKeyboard(.immediately)
-                .navigationTitle(area.title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbarBackground(Theme.ground, for: .navigationBar)
             }
+            .safeAreaPadding(.bottom, 84)
+            .scrollDismissesKeyboard(.immediately)
+            // The board shrinks back slightly while a tile's sheet is up.
+            .scaleEffect(sheetArea == nil ? 1 : 0.93)
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35), value: sheetArea)
+            VStack(spacing: 10) {
+                if showingAsk {
+                    JarvisBar()
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+                JarvisTabBar(tab: $tab, showingAsk: $showingAsk)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
         }
-        .sheet(isPresented: $showingSettings) {
+        .preferredColorScheme(.dark)
+        .sheet(item: $sheetArea) { area in
             NavigationStack {
-                SettingsView()
-                    .scrollDismissesKeyboard(.immediately)
+                AreaScreen(area: area)
+                    .navigationTitle(area.title)
+                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showingSettings = false }
+                            Button("Done", systemImage: "xmark") { sheetArea = nil }
                         }
                     }
             }
             .environment(hub)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
             .preferredColorScheme(.dark)
         }
+        .sensoryFeedback(.selection, trigger: tab)
+        .sensoryFeedback(.impact(weight: .light), trigger: sheetArea)
         .onAppear {
-            if hub.status == .notSetUp { showingSettings = true }
+            if hub.status == .notSetUp { tab = .settings }
         }
         #endif
     }
+
+    #if os(iOS)
+    private func tabPage(_ area: Area) -> some View {
+        NavigationStack {
+            AreaScreen(area: area)
+                .navigationTitle(area.title)
+        }
+    }
+    #endif
 
     private func applyKeepScreenOn() {
         #if os(iOS)
@@ -142,3 +173,75 @@ enum SidebarItem: Hashable {
     case board
     case area(Area)
 }
+
+#if os(iOS)
+enum JarvisTab: String, CaseIterable, Hashable {
+    case home, cameras, family, settings
+
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .home: "house.fill"
+        case .cameras: "video.fill"
+        case .family: "person.2.fill"
+        case .settings: "gearshape.fill"
+        }
+    }
+}
+
+/// The floating Liquid Glass tab bar: four tabs with a sliding lens behind
+/// the chosen one, and a separate round button that opens "Ask Jarvis".
+struct JarvisTabBar: View {
+    @Binding var tab: JarvisTab
+    @Binding var showingAsk: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var lens
+
+    var body: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    ForEach(JarvisTab.allCases, id: \.self) { item in
+                        Button {
+                            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .bouncy(duration: 0.35)) { tab = item }
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
+                                Text(item.title).font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(tab == item ? Theme.accent : Theme.text)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .background {
+                                if tab == item {
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.14))
+                                        .matchedGeometryEffect(id: "lens", in: lens)
+                                }
+                            }
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.title)
+                        .accessibilityAddTraits(tab == item ? .isSelected : [])
+                    }
+                }
+                .padding(4)
+                .glassEffect(.regular.interactive(), in: Capsule())
+
+                Button {
+                    withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .smooth(duration: 0.3)) { showingAsk.toggle() }
+                } label: {
+                    Image(systemName: showingAsk ? "xmark" : "waveform")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 62, height: 62)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(Theme.accent.opacity(0.55)).interactive(), in: Circle())
+                .accessibilityLabel(showingAsk ? "Close Ask Jarvis" : "Ask Jarvis")
+                .sensoryFeedback(.impact(weight: .medium), trigger: showingAsk)
+            }
+        }
+    }
+}
+#endif

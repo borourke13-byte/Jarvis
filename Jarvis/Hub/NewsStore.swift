@@ -72,7 +72,11 @@ final class NewsStore {
     /// What pops up at the top of the board: weather alerts for the county
     /// first, then breaking stories from the last three hours. The feeds don't
     /// mark stories as breaking, so a story counts when its headline says so.
-    var popups: [Popup] {
+    var popups: [Popup] { current.filter { !dismissed.contains($0.id) } }
+
+    /// Every alert and breaking story in effect now, dismissed or not (the
+    /// bell's list).
+    var current: [Popup] {
         let weather = alerts.map {
             Popup(id: "nws-\($0.id)", label: "WEATHER · NWS", text: $0.headline,
                   severe: $0.severity == "Extreme" || $0.severity == "Severe", link: nil)
@@ -84,7 +88,7 @@ final class NewsStore {
                 Popup(id: "news-\(item.id)", label: "BREAKING · \(item.source.uppercased())",
                       text: Self.withoutBreakingPrefix(item.title), severe: false, link: item.link)
             }
-        return (weather + breaking).filter { !dismissed.contains($0.id) }
+        return weather + breaking
     }
 
     func dismiss(_ popup: Popup) {

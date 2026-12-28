@@ -171,7 +171,7 @@ struct WinterPinSheet: View {
         }
         .padding(28)
         .frame(minWidth: 300, maxWidth: 420)
-        .background(Theme.ground)
+        .background(DuskBackdrop())
     }
 
     /// The PIN's length, once the hub knows it. Not used while choosing a new PIN.

@@ -19,7 +19,7 @@ struct AreaScreen: View {
             .frame(maxWidth: 1100, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(Theme.ground)
+        .background(DuskBackdrop())
     }
 
     @ViewBuilder

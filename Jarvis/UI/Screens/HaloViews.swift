@@ -319,13 +319,13 @@ struct HaloBreachBanner: View {
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 14)
                         .frame(minHeight: 40)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .glassEffect(.regular.interactive(), in: Capsule())
                         .foregroundStyle(Theme.text)
                 }
                 .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
                 .frame(minHeight: 52)
-                .background(Color(hex: 0x2A1A1A), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.alert, lineWidth: 1))
+                .glassEffect(.regular.tint(Theme.alert.opacity(0.25)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.alert.opacity(0.7), lineWidth: 1))
             }
         }
     }
