@@ -116,7 +116,7 @@ private struct AlertList: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(TileSurface(), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .background { TileSurface().clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)) }
                 }
             }
             .padding(20)

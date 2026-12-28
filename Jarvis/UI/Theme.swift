@@ -106,7 +106,7 @@ struct Panel<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(TileSurface(), in: RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+            .background { TileSurface().clipShape(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)) }
             .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
     }
 }
