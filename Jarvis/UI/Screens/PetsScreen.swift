@@ -126,25 +126,26 @@ enum Pets {
     /// walk" sensor to that walk's end time, so its history since midnight
     /// lists today's walks. Benji's Halo comes off for walks, so Fi is the
     /// source for walks (Brian, 2026-12-27). Nil when the history can't be read.
-    static func fiWalksToday(_ hub: HubStore, _ pet: HubEntity) async -> Int? {
+    static func fiWalksToday(_ hub: HubStore, _ pet: HubEntity) async -> (count: Int, meters: Double?)? {
         guard let sensor = part(hub, pet, "_last_completed_walk") else { return nil }
         let midnight = Calendar.current.startOfDay(for: Date())
+        // Full rows (not minimal_response), so each walk's distance_m comes along.
         guard let data = try? await hub.restGet("api/history/period/\(midnight.ISO8601Format())", query: [
             URLQueryItem(name: "filter_entity_id", value: sensor.entityId),
             URLQueryItem(name: "end_time", value: Date().ISO8601Format()),
             URLQueryItem(name: "significant_changes_only", value: "0"),
-            URLQueryItem(name: "minimal_response", value: nil),
-            URLQueryItem(name: "no_attributes", value: nil),
         ]), let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
-        let rows = json.array?.first?.array ?? []
-        var ends = Set<String>()
-        for row in rows {
+        var walks: [String: Double?] = [:]
+        for row in json.array?.first?.array ?? [] {
             guard let text = row["state"]?.string, let end = HubDate.parse(text), end >= midnight else { continue }
-            ends.insert(text)
+            walks[text] = row["attributes"]?["distance_m"]?.double
         }
         // The current reading too, in case the history is empty.
-        if let end = HubDate.parse(sensor.state), end >= midnight { ends.insert(sensor.state) }
-        return ends.count
+        if let end = HubDate.parse(sensor.state), end >= midnight {
+            walks[sensor.state] = sensor["distance_m"]?.double
+        }
+        let distances = walks.values.compactMap { $0 }
+        return (walks.count, distances.isEmpty ? nil : distances.reduce(0, +))
     }
 
     private static func writeWeightCheck(_ note: String) {
@@ -397,7 +398,7 @@ struct PetsTile: View {
 
 struct PetsScreen: View {
     @Environment(HubStore.self) private var hub
-    @State private var fiWalks: Int?
+    @State private var fiWalks: (count: Int, meters: Double?)?
 
     var body: some View {
         let collars = Pets.collars(hub)
@@ -544,7 +545,12 @@ struct PetsScreen: View {
                     if let sleep = Pets.number(Pets.part(hub, pet, "_daily_sleep")) { fact("Sleep", Pets.hours(sleep)) }
                     if let nap = Pets.number(Pets.part(hub, pet, "_daily_nap")) { fact("Naps", Pets.hours(nap)) }
                     // Walks come from Fi: Benji's Halo comes off for walks (Brian, 2026-12-27).
-                    if let fiWalks { fact("Walks today", "\(fiWalks)") }
+                    if let fiWalks {
+                        fact("Walks today", "\(fiWalks.count)")
+                        if fiWalks.count > 0, let meters = fiWalks.meters {
+                            fact("Walk distance today", String(format: "%.1f mi", meters / 1609.344))
+                        }
+                    }
                     if let walk = Pets.part(hub, pet, "_last_completed_walk"), let end = HubDate.parse(walk.state) {
                         let start = walk["started_at"]?.string.flatMap { HubDate.parse($0) }
                         let minutes = start.map { max(1, Int(end.timeIntervalSince($0) / 60)) }
