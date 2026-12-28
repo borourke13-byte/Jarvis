@@ -45,6 +45,18 @@ enum Pets {
         number(robotPart(hub, robot, "_waste_drawer"))
     }
 
+    /// When the robot last checked in with Whisker's cloud. Readings don't
+    /// change between check-ins, so an old one means they're stale.
+    static func lastSeen(_ hub: HubStore, _ robot: HubEntity) -> Date? {
+        robotPart(hub, robot, "_last_seen").flatMap { HubDate.parse($0.state) }
+    }
+
+    /// "Not heard from since Dec 27, 4:39 PM" when over two hours old.
+    static func staleText(_ hub: HubStore, _ robot: HubEntity) -> String? {
+        guard let seen = lastSeen(hub, robot), Date().timeIntervalSince(seen) > 2 * 3600 else { return nil }
+        return "not heard from since " + seen.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
     static func code(_ hub: HubStore, _ robot: HubEntity) -> String? {
         robotPart(hub, robot, "_status_code")?.state.lowercased()
     }
@@ -370,6 +382,7 @@ struct PetsTile: View {
     private func gato(_ robot: HubEntity, compact: Bool) -> some View {
         let attention = Pets.robotNeedsAttention(hub, robot)
         let filling = Pets.drawerGettingFull(hub, robot)
+        let stale = Pets.staleText(hub, robot)
         let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
         // Gato's last weigh-in and the change from the one before (Brian, 2026-12-27).
         let latest = weighIns.first ?? Pets.number(Pets.robotPart(hub, robot, "_pet_weight"))
@@ -386,6 +399,13 @@ struct PetsTile: View {
                 .font(.caption)
                 .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                 .lineLimit(2)
+            if let stale {
+                Text(Self.capitalized(stale))
+                    .font(.caption)
+                    .foregroundStyle(Theme.warm)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             if let weight {
                 (Self.source("Weight") + Text(weight))
                     .font(.caption)
