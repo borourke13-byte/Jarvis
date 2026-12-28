@@ -81,6 +81,9 @@ final class HubStore {
     private(set) var entityCategories: [String: String] = [:]
     /// Entities hidden or turned off in the hub's own settings.
     private(set) var hiddenEntities: Set<String> = []
+    /// Registry device id to "maker|model", to spot one TV that two
+    /// connectors list as two devices (e.g. Google Cast beside webOS).
+    private(set) var deviceMakeModel: [String: String] = [:]
     /// Cameras that only give live WebRTC video (no still pictures), from the
     /// hub's camera/capabilities command.
     private(set) var liveOnlyCameras: Set<String> = []
@@ -545,9 +548,50 @@ final class HubStore {
         deviceIds = deviceMap
         entityCategories = categoryMap
         hiddenEntities = hidden
+        if let devices = try? await request(["type": "config/device_registry/list"]) {
+            var makeModel: [String: String] = [:]
+            for item in devices.array ?? [] {
+                guard let id = item["id"]?.string, let maker = item["manufacturer"]?.string,
+                      let model = item["model"]?.string else { continue }
+                makeModel[id] = "\(maker.lowercased())|\(model.lowercased())"
+            }
+            deviceMakeModel = makeModel
+        }
         writeTrackerCheck()
+        await writeMediaDeviceCheck()
         await ensureICloudKeepAlive()
         await loadCameraCapabilities()
+    }
+
+    /// Temporary: the registry devices behind each TV and speaker (maker,
+    /// model, name, area, connections; no tokens) in Application Support/
+    /// Jarvis/media-devices.txt, to tell which TV is which.
+    private func writeMediaDeviceCheck() async {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
+              let registry = try? await request(["type": "config/device_registry/list"]) else { return }
+        let folder = base.appendingPathComponent("Jarvis", isDirectory: true)
+        func text(_ value: JSONValue?) -> String {
+            guard let value else { return "-" }
+            if let string = value.string { return string }
+            if let int = value.int { return String(int) }
+            if let array = value.array { return "[" + array.map { text($0) }.joined(separator: "; ") + "]" }
+            return "?"
+        }
+        let devices = Dictionary((registry.array ?? []).compactMap { item in item["id"]?.string.map { ($0, item) } },
+                                 uniquingKeysWith: { first, _ in first })
+        var lines: [String] = []
+        for player in list("media_player").sorted(by: { $0.entityId < $1.entityId }) {
+            let id = deviceIds[player.entityId]
+            let sharing = id.map { device in entities.values.filter { deviceIds[$0.entityId] == device && $0.entityId != player.entityId }.map(\.entityId).sorted() } ?? []
+            var line = "\(player.entityId) | platform=\(platforms[player.entityId] ?? "?") | state=\(player.state) | supported_features=\(text(player["supported_features"])) | restored=\(text(player["restored"])) | device=\(id ?? "-") | same device: \(sharing.joined(separator: ","))"
+            if let id, let device = devices[id] {
+                for key in ["name", "name_by_user", "manufacturer", "model", "model_id", "sw_version", "hw_version", "area_id", "entry_type", "disabled_by", "via_device_id", "connections", "identifiers", "config_entries"] {
+                    line += " | \(key)=\(text(device[key]))"
+                }
+            }
+            lines.append(line)
+        }
+        try? lines.joined(separator: "\n").write(to: folder.appendingPathComponent("media-devices.txt"), atomically: true, encoding: .utf8)
     }
 
     /// Temporary: lists the location trackers the hub reports (names and
@@ -578,14 +622,28 @@ final class HubStore {
         let all = entities.values.sorted { $0.entityId < $1.entityId }.map { entity in
             let platform = platforms[entity.entityId] ?? "?"
             // Car, weather (NWS) and myQ readings also get their value, to check how Jarvis shows them.
+            // The robot vacuum and its readings also get their values, to build its tile.
+            let isVacuumPart = (entity.domain == "vacuum" && platform != "litterrobot")
+                || entity.entityId.contains("robot_vacuum") || platform == "tapo_rv30"
+                // Pets: the Fi collar, the Litter-Robot and the Halo collar.
+                || ["tryfi", "litterrobot"].contains(platform) || platform.localizedCaseInsensitiveContains("halo")
+            let vacuumInfo = isVacuumPart
+                ? ["supported_features", "fan_speed", "fan_speed_list", "options", "unit_of_measurement"].compactMap { key -> String? in
+                    guard let value = entity[key] else { return nil }
+                    let text = value.string ?? value.int.map(String.init) ?? value.double.map { String($0) }
+                        ?? (value.stringArray.isEmpty ? "?" : value.stringArray.joined(separator: ","))
+                    return " | \(key)=\(text)"
+                }.joined()
+                : ""
             let showState = (["uconnect", "mbapi2020", "nws"].contains(platform) && ["sensor", "binary_sensor", "lock", "button", "switch"].contains(entity.domain)
                 && !entity.entityId.hasSuffix("_car")) || entity.domain == "media_player"
                 || platform.localizedCaseInsensitiveContains("myq")
+                || isVacuumPart
             // TVs and speakers also get their input and device, to sort out duplicates.
             let mediaInfo = entity.domain == "media_player"
                 ? " | source=\(entity["source"]?.string ?? "-") | device=\(deviceIds[entity.entityId] ?? "-")"
                 : ""
-            return "\(entity.entityId) | platform=\(platform) | name=\(entity.name)\(showState ? " | state=\(entity.state)" : "")\(mediaInfo) | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
+            return "\(entity.entityId) | platform=\(platform) | name=\(entity.name)\(showState ? " | state=\(entity.state)" : "")\(mediaInfo)\(vacuumInfo)\(hiddenEntities.contains(entity.entityId) ? " | hidden" : "")\(entityCategories[entity.entityId].map { " | category=\($0)" } ?? "") | attributes=\(entity.attributes.keys.sorted().joined(separator: ","))"
         }
         try? all.joined(separator: "\n").write(to: folder.appendingPathComponent("entity-check.txt"), atomically: true, encoding: .utf8)
     }
@@ -731,6 +789,18 @@ final class HubStore {
     func unsubscribe(_ id: Int) {
         guard subscriptions.removeValue(forKey: id) != nil else { return }
         Task { try? await request(["type": "unsubscribe_events", "subscription": .int(id)]) }
+    }
+
+    /// Like call, but hands the hub's refusal back to the caller (the Halo
+    /// call-home button shows it).
+    func callChecked(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async throws {
+        try await request([
+            "type": "call_service",
+            "domain": .string(domain),
+            "service": .string(service),
+            "target": ["entity_id": .string(entity)],
+            "service_data": .object(data),
+        ])
     }
 
     /// Ask the hub to do something, such as turning on a light.
@@ -1086,7 +1156,8 @@ final class HubStore {
     /// Cameras with the doorbell first (the one Jarvis shows by default),
     /// then the rest by name.
     var cameras: [HubEntity] {
-        let all = list("camera")
+        // The vacuum's map is a "camera" on the hub; it's on the vacuum screen instead.
+        let all = list("camera").filter { platforms[$0.entityId] != "tapo_rv30" }
         let isDoorbell = { (camera: HubEntity) in
             camera.entityId.localizedCaseInsensitiveContains("doorbell") || camera.name.localizedCaseInsensitiveContains("doorbell")
         }

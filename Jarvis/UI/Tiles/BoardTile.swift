@@ -92,6 +92,8 @@ struct BoardTile: View {
         case .calendar: CalendarTile()
         case .cars: GarageTile()
         case .family: FamilyTile()
+        case .vacuum: VacuumTile()
+        case .pets: PetsTile()
         }
     }
 }
@@ -118,6 +120,14 @@ enum TileStatus {
             return hub.list("alarm_control_panel").first?.state == "triggered" ? Theme.alert : nil
         case .cars:
             return Garage.glow(hub)
+        case .pets:
+            if !Pets.haloAlerts(hub).isEmpty { return Theme.alert }
+            guard let robot = Pets.litterRobot(hub) else { return nil }
+            return Pets.robotNeedsAttention(hub, robot) ? Theme.alert : nil
+        case .vacuum:
+            guard let vacuum = Vacuum.device(hub) else { return nil }
+            if Vacuum.problem(hub, vacuum) != nil { return Theme.alert }
+            return Vacuum.isCleaning(hub, vacuum) ? Theme.good : nil
         default:
             return nil
         }
@@ -135,7 +145,7 @@ enum TileStatus {
         case .media:
             let players = MediaText.players(hub)
             if players.contains(where: { $0.state == "playing" }) { return "Playing" }
-            let on = players.filter { !$0.isOffline && $0.state != "off" && $0.state != "standby" }.count
+            let on = players.filter { MediaText.isActive($0) }.count
             return on == 0 ? nil : "\(on) on"
         default:
             return nil
@@ -805,16 +815,24 @@ struct LightsTile: View {
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                // Buttons fill the tile: up to 2 across on one cell, 4 across
-                // when wide, and only as many rows as fit (no cut-off rows).
+                // Every light always shows (Brian, 2026-12-27): two across per
+                // tile cell, more across only if rows would get under 24 pt;
+                // buttons shrink to fit, never taller than 72.
                 GeometryReader { space in
-                    let columns = max(1, min(lights.count, size.width >= 2 ? 4 : 2))
-                    let rowsWanted = Int((Double(lights.count) / Double(columns)).rounded(.up))
-                    let rowsThatFit = max(1, Int((space.size.height + 8) / (56 + 8)))
-                    let rows = min(rowsWanted, rowsThatFit)
-                    let height = min(140, (space.size.height - CGFloat(rows - 1) * 8) / CGFloat(rows))
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
-                        ForEach(lights.prefix(rows * columns)) { light in
+                    let count = lights.count
+                    let columns: Int = {
+                        var columns = max(1, min(count, max(2, size.width * 2)))
+                        while columns < count {
+                            let rows = CGFloat((count + columns - 1) / columns)
+                            if rows * 24 + (rows - 1) * 6 <= space.size.height { break }
+                            columns += 1
+                        }
+                        return columns
+                    }()
+                    let rows = (count + columns - 1) / columns
+                    let height = max(20, min(72, (space.size.height - CGFloat(rows - 1) * 6) / CGFloat(rows)))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
+                        ForEach(lights) { light in
                             LightButton(entity: light, height: height)
                         }
                     }
@@ -834,22 +852,32 @@ struct LightButton: View {
         Button {
             Task { await hub.call(entity.domain, "toggle", entity: entity.entityId) }
         } label: {
-            VStack(spacing: 4) {
-                Image(systemName: Lighting.symbol(hub, entity))
-                    .font(.system(size: max(16, min(34, height * 0.3))))
-                Text(Lighting.shortName(hub, entity))
-                    .font(.system(size: max(11, min(15, height * 0.14)), weight: .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text(on ? "On" : "Off")
-                    .font(.system(size: 11, weight: .semibold))
-                    .opacity(height >= 80 ? 0.8 : 0)
-                    .frame(height: height >= 80 ? nil : 0)
+            Group {
+                if height < 44 {
+                    // Short rows: icon beside the name.
+                    HStack(spacing: 4) {
+                        Image(systemName: Lighting.symbol(hub, entity))
+                            .font(.system(size: 12))
+                        Text(Lighting.shortName(hub, entity))
+                            .font(.system(size: 11, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                } else {
+                    VStack(spacing: 3) {
+                        Image(systemName: Lighting.symbol(hub, entity))
+                            .font(.system(size: max(14, min(22, height * 0.32))))
+                        Text(Lighting.shortName(hub, entity))
+                            .font(.system(size: max(10, min(13, height * 0.2)), weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
             }
             .padding(.horizontal, 4)
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .background(on ? Theme.warm.opacity(0.25) : Theme.raised,
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .foregroundStyle(on ? Theme.warm : Theme.secondary)
         }
         .buttonStyle(.plain)
@@ -1111,14 +1139,18 @@ struct SpeakerControls: View {
     var body: some View {
         let playing = entity.state == "playing"
         VStack(alignment: .leading, spacing: 8) {
+            // Its own name, so it doesn't read as one of the TVs below.
+            Label(MediaText.name(entity, hub), systemImage: "hifispeaker.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(playing ? Theme.accent : Theme.secondary)
             HStack(alignment: .bottom, spacing: 10) {
             if playing { EqualizerBars(playing: true) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(entity["media_title"]?.string ?? (entity.isOffline ? "Unreachable" : MediaText.name(entity, hub)))
+                Text(entity.isOffline ? "Unreachable" : (entity["media_title"]?.string ?? "Nothing playing"))
                     .font(.headline)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
-                Text(entity["media_artist"]?.string ?? (playing ? "" : (entity.state == "paused" ? "Paused" : MediaText.name(entity, hub))))
+                Text(playing ? (entity["media_artist"]?.string ?? "") : (entity.state == "paused" ? "Paused" : "Idle"))
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(1)
@@ -1226,11 +1258,27 @@ enum MediaText {
             }
             return score
         }
+        // One entry per TV even when the hub sees it through two connectors
+        // (the basement LG via webOS and Google Cast, Brian 2026-12-27): names
+        // are compared by letters and digits only, so dashes and spaces that
+        // differ between connectors don't split them.
         let groups = Dictionary(grouping: hub.list("media_player")) {
-            $0.name.lowercased().trimmingCharacters(in: .whitespaces)
+            String($0.name.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
         }
+        // A Google Cast copy of a TV another connector already lists, with a
+        // different name ("Smart TV Pro" is the basement TCL, Brian 2026-12-27),
+        // is left out when the registry gives both the same maker and model.
+        let otherModels = Set(hub.list("media_player").compactMap { entity -> String? in
+            guard hub.platforms[entity.entityId] != "cast", let device = hub.deviceIds[entity.entityId] else { return nil }
+            return hub.deviceMakeModel[device]
+        })
         return groups.values
             .compactMap { $0.max { rank($0) < rank($1) } }
+            .filter { player in
+                guard hub.platforms[player.entityId] == "cast", let device = hub.deviceIds[player.entityId],
+                      let model = hub.deviceMakeModel[device] else { return true }
+                return !otherModels.contains(model)
+            }
             .sorted { name($0, hub).localizedCaseInsensitiveCompare(name($1, hub)) == .orderedAscending }
     }
 
@@ -1246,6 +1294,20 @@ enum MediaText {
     static func isSpeaker(_ entity: HubEntity, _ hub: HubStore) -> Bool {
         hub.platforms[entity.entityId] == "sonos" || entity.name.lowercased().contains("sonos")
             || entity.entityId.contains("sonos") || entity["device_class"]?.string == "speaker"
+    }
+
+    /// The hub can switch it on or off (TURN_ON 128 / TURN_OFF 256). The
+    /// Sonos can't: it never reports "off", only idle, paused or playing.
+    static func canPower(_ player: HubEntity) -> Bool {
+        (Int(player["supported_features"]?.double ?? 0) & (128 | 256)) != 0
+    }
+
+    /// Counts as "on": a TV that isn't off, or a speaker that's playing
+    /// (Brian, 2026-12-27: the paused Sonos read as always on).
+    static func isActive(_ player: HubEntity) -> Bool {
+        if player.isOffline { return false }
+        if !canPower(player) { return player.state == "playing" }
+        return player.state != "off" && player.state != "standby"
     }
 
     static func nowPlaying(_ player: HubEntity) -> String {

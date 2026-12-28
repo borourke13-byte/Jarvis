@@ -24,7 +24,20 @@ struct PlayerPanel: View {
     @State private var volume: Double = 0
     @State private var dragging = false
 
-    private var isOn: Bool { !entity.isOffline && entity.state != "off" && entity.state != "standby" }
+    private var isOn: Bool { MediaText.isActive(entity) }
+    /// Speakers like the Sonos have no power; their controls always show.
+    private var showControls: Bool { isOn || (!MediaText.canPower(entity) && !entity.isOffline) }
+
+    private var subtitle: String {
+        if entity.isOffline { return "Off or unreachable" }
+        if MediaText.canPower(entity) { return isOn ? MediaText.nowPlaying(entity) : "Off" }
+        let title = entity["media_title"]?.string == nil ? "" : " · " + MediaText.nowPlaying(entity)
+        switch entity.state {
+        case "playing": return "Playing" + title
+        case "paused": return "Paused" + title
+        default: return "Idle"
+        }
+    }
 
     var body: some View {
         Panel(padding: 20) {
@@ -36,18 +49,20 @@ struct PlayerPanel: View {
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(MediaText.name(entity, hub)).font(.headline).foregroundStyle(Theme.text)
-                        Text(isOn ? MediaText.nowPlaying(entity) : (entity.isOffline ? "Off or unreachable" : "Off"))
+                        Text(subtitle)
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
                             .lineLimit(1)
                     }
                     Spacer()
-                    RoundButton(symbol: "power", label: isOn ? "Turn off" : "Turn on", size: 44, tint: isOn ? Theme.accent.opacity(0.35) : Theme.raised) {
-                        Task { await hub.call("media_player", isOn ? "turn_off" : "turn_on", entity: entity.entityId) }
+                    if MediaText.canPower(entity) {
+                        RoundButton(symbol: "power", label: isOn ? "Turn off" : "Turn on", size: 44, tint: isOn ? Theme.accent.opacity(0.35) : Theme.raised) {
+                            Task { await hub.call("media_player", isOn ? "turn_off" : "turn_on", entity: entity.entityId) }
+                        }
                     }
                 }
 
-                if isOn {
+                if showControls {
                     HStack(spacing: 12) {
                         RoundButton(symbol: "backward.fill", label: "Previous", size: 44) {
                             Task { await hub.call("media_player", "media_previous_track", entity: entity.entityId) }

@@ -30,6 +30,7 @@ struct BoardView: View {
                 VStack(alignment: .leading, spacing: Theme.gap) {
                     header
                     AlertBanner()
+                    HaloBreachBanner()
                     ConnectionBanner(openSettings: openSettings)
                     if editing {
                         Text(Self.moveHint + " Drag the corner handle, or use the size menu, to resize. The minus button hides a tile. This layout is saved on this device only.")
@@ -40,7 +41,8 @@ struct BoardView: View {
                         ForEach(arrangement.visible) { tile in
                             tileView(tile, columns: columns, step: CGSize(width: cellWidth + Theme.gap, height: Self.cellHeight + Theme.gap))
                                 .environment(\.tileSize, TileSize(width: min(tile.width, columns), height: tile.height))
-                                .tileSpan(width: tile.width, height: tile.height)
+                                .tileSpan(width: tile.width, height: effectiveHeight(tile))
+                                .tileFitsContent(fitsContent(tile))
                         }
                     }
                     .coordinateSpace(name: "board")
@@ -57,6 +59,21 @@ struct BoardView: View {
             }
         }
         .background(Theme.ground)
+    }
+
+    /// On the iPhone the Pets tile is one row whose height fits its text,
+    /// so it grows by itself for a weight change or a fence breach (Brian,
+    /// 2026-12-27). The Mac keeps its 2×2 size.
+    private func effectiveHeight(_ tile: TileConfig) -> Int {
+        fitsContent(tile) ? 1 : tile.height
+    }
+
+    private func fitsContent(_ tile: TileConfig) -> Bool {
+        #if os(iOS)
+        return tile.area == .pets && !editing
+        #else
+        return false
+        #endif
     }
 
     @ViewBuilder
