@@ -123,6 +123,14 @@ enum Cars {
         }
     }
 
+    /// The lock icon on the Garage tile: what the car reports, or for a car
+    /// that doesn't report its locks, the last command Jarvis sent.
+    static func lockIndicator(_ hub: HubStore, _ vehicle: HubEntity) -> (locked: Bool, text: String)? {
+        if let reported = lockStatus(hub, vehicle) { return reported }
+        guard let last = CarLockMemory.last(hub, vehicle) else { return nil }
+        return (last.locked, last.locked ? "Locked from Jarvis" : "Unlocked from Jarvis")
+    }
+
     /// The car's location, when the connector reports one.
     static func whereabouts(_ hub: HubStore, _ vehicle: HubEntity) -> String? {
         guard vehicle.domain == "device_tracker" else { return nil }
@@ -267,7 +275,7 @@ struct CarCard: View {
                         .font(.system(size: 16 * min(size.scale, 1.3), weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
-                    if let lock = Cars.lockStatus(hub, vehicle) {
+                    if let lock = Cars.lockIndicator(hub, vehicle) {
                         Image(systemName: lock.locked ? "lock.fill" : "lock.open.fill")
                             .foregroundStyle(lock.locked ? Theme.good : Theme.warm)
                             .accessibilityLabel(lock.text)
@@ -456,7 +464,7 @@ struct CarSummary: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 Text(Cars.name(hub, vehicle)).font(.headline).foregroundStyle(Theme.text)
-                if let lock = Cars.lockStatus(hub, vehicle) {
+                if let lock = Cars.lockIndicator(hub, vehicle) {
                     Image(systemName: lock.locked ? "lock.fill" : "lock.open.fill")
                         .foregroundStyle(lock.locked ? Theme.good : Theme.warm)
                         .accessibilityLabel(lock.text)
