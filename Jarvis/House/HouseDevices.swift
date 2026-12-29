@@ -181,7 +181,25 @@ enum House {
         return google.hasStatus && google.armState == .armed ? .armed : nil
     }
 
-    static func look(_ hub: HubStore, floor: HouseFloor) -> HouseLook {
+    /// The light outside right now, from the clock, the home's place on the
+    /// hub and the weather Jarvis shows.
+    static func sky(_ hub: HubStore, at date: Date) -> HouseSky {
+        #if DEBUG
+        // In the simulator: "-JarvisHouseSun 180,26,sunny" (compass, height, weather).
+        if hub.status == .notSetUp, let sample = UserDefaults.standard.string(forKey: "JarvisHouseSun") {
+            let parts = sample.split(separator: ",").map(String.init)
+            if parts.count == 3, let azimuth = Double(parts[0]), let elevation = Double(parts[1]) {
+                return HouseSky(azimuth: azimuth, elevation: elevation, weather: parts[2])
+            }
+        }
+        #endif
+        let home = hub.entities["zone.home"]
+        let weather = hub.weatherEntity.flatMap { $0.isOffline ? nil : $0.state }
+        // Without the hub's home, the middle of town is close enough for the sun.
+        return HouseSky(at: date, latitude: home?["latitude"]?.double ?? 40.16, longitude: home?["longitude"]?.double ?? -83.08, weather: weather)
+    }
+
+    static func look(_ hub: HubStore, floor: HouseFloor, at date: Date) -> HouseLook {
         guard let plan = HousePlan.shared else { return HouseLook(floor: floor) }
         let lit = plan.devices.filter { ($0.k == .light || $0.k == .tv) && isOn(hub, $0) }
         let here = lit.filter { $0.f == floor }
@@ -192,7 +210,8 @@ enum House {
             lamps: here.map { HouseLook.Lamp(position: HousePlan.point($0.x, $0.y, height: 5), isScreen: $0.k == .tv) },
             firstFloorLit: lit.contains { $0.f == .first },
             upstairsLit: lit.contains { $0.f == .up },
-            garageOpen: plan.devices.contains { $0.k == .garage && isOn(hub, $0) }
+            garageOpen: plan.devices.contains { $0.k == .garage && isOn(hub, $0) },
+            sky: floor == .out ? sky(hub, at: date) : nil
         )
     }
 }

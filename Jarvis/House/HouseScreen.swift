@@ -15,14 +15,16 @@ struct HouseScreen: View {
 
     var body: some View {
         if let plan = HousePlan.shared {
+            TimelineView(.periodic(from: .now, by: 60)) { clock in
             GeometryReader { space in
                 let wide = space.size.width > 700
                 ZStack {
-                    picture(space.size)
+                    picture(space.size, at: clock.date)
                     names(plan, in: space.size, wide: wide)
                     pins(plan, in: space.size, wide: wide)
                     overlays(plan, wide: wide)
                 }
+            }
             }
             .background(DuskBackdrop())
             .sheet(item: $opened) { area in
@@ -61,9 +63,9 @@ struct HouseScreen: View {
         return view
     }
 
-    private func picture(_ size: CGSize) -> some View {
+    private func picture(_ size: CGSize, at date: Date) -> some View {
         let scene = HouseSceneView(
-            look: House.look(hub, floor: floor), camera: view, size: size,
+            look: House.look(hub, floor: floor, at: date), camera: view, size: size,
             moves: !reduceMotion && scenePhase != .background,
             onDrag: { camera.drag(by: $0) }, onZoom: { camera.zoom(by: $0) }
         )
@@ -524,13 +526,17 @@ struct HouseTile: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        // The sun moves on once a minute.
+        TimelineView(.periodic(from: .now, by: 60)) { clock in
         GeometryReader { space in
+            let look = self.look(at: clock.date)
             HouseSceneView(
                 look: look,
                 camera: HouseCamera(.out, fill: SIMD2(0.96, 0.96), fitsShield: look.shield != nil),
                 size: space.size,
                 moves: !reduceMotion && scenePhase != .background
             )
+        }
         }
         // The picture runs under the tile's heading and out to its edges, so
         // the house is as large as the tile allows.
@@ -540,8 +546,8 @@ struct HouseTile: View {
         .accessibilityLabel(label)
     }
 
-    private var look: HouseLook {
-        var look = House.look(hub, floor: .out)
+    private func look(at date: Date) -> HouseLook {
+        var look = House.look(hub, floor: .out, at: date)
         look.showsLawn = false
         return look
     }

@@ -20,6 +20,8 @@ struct HouseLook: Equatable {
     var firstFloorLit = false
     var upstairsLit = false
     var garageOpen = false
+    /// The daylight outside. Nil, and on the floors, an even light.
+    var sky: HouseSky?
     /// The board tile leaves the lawn out, since its edges would cut it off.
     var showsLawn = true
 }
@@ -159,6 +161,9 @@ final class HouseScene {
     private var slabs: [String: SCNMaterial] = [:]
     private var lamps: [SCNNode] = []
     private var shown: HouseLook?
+    private let ambient = SCNLight()
+    private let sun = SCNLight()
+    private let sunNode = SCNNode()
     private let shield = HouseShield()
 
     private static let lampCount = 6
@@ -209,6 +214,7 @@ final class HouseScene {
         guard look != shown else { return }
         shown = look
         for (floor, node) in floors { node.isHidden = floor != look.floor }
+        lighten(look.floor == .out ? look.sky : nil)
         shield.show(look.shield, around: look.floor)
         roles["doorShut"]?.forEach { $0.isHidden = look.garageOpen }
         roles["doorOpen"]?.forEach { $0.isHidden = !look.garageOpen }
@@ -237,27 +243,47 @@ final class HouseScene {
         roles[role]?.forEach { $0.geometry?.firstMaterial?.emission.contents = Self.color(on ? 0xFFC473 : 0x000000) }
     }
 
-    private func addLights() {
-        let ambient = SCNNode()
-        ambient.light = SCNLight()
-        ambient.light?.type = .ambient
-        ambient.light?.color = Self.color(0xCFE0FF)
-        ambient.light?.intensity = 420
-        scene.rootNode.addChildNode(ambient)
+    /// Sets the light for the sky, or the even light the floors use.
+    private func lighten(_ sky: HouseSky?) {
+        var toLight = SIMD3<Float>(45, 60, 55)
+        if let sky {
+            ambient.color = Self.blend(0x9FB4FF, 0xDFEAFF, sky.day)
+            ambient.intensity = CGFloat((260 + 260 * sky.day) * (1 + (sky.skylight - 1) * sky.day))
+            if sky.up > 0 {
+                toLight = sky.toSun * 95
+                sun.color = Self.blend(0xFF9A55, 0xFFF0DC, sky.white)
+                sun.intensity = CGFloat(1050 * sky.up * sky.sunshine)
+            } else {
+                // After dark, just enough to make out the house.
+                sun.color = Self.color(0xA9BCFF)
+                sun.intensity = CGFloat(180 * (1 - sky.day) * max(0.25, sky.sunshine))
+            }
+            // Thin cloud softens a shadow's edge.
+            sun.shadowRadius = CGFloat(2 + 8 * (1 - sky.sunshine))
+        } else {
+            ambient.color = Self.color(0xCFE0FF)
+            ambient.intensity = 420
+            sun.color = Self.color(0xA9BCFF)
+            sun.intensity = 520
+            sun.shadowRadius = 3
+        }
+        sunNode.simdPosition = toLight
+        sunNode.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
+    }
 
-        let moon = SCNNode()
-        let light = SCNLight()
-        light.type = .directional
-        light.color = Self.color(0xA9BCFF)
-        light.intensity = 520
-        light.castsShadow = true
-        light.shadowMapSize = CGSize(width: 2048, height: 2048)
-        light.shadowSampleCount = 8
-        light.shadowRadius = 3
-        moon.light = light
-        moon.simdPosition = SIMD3(45, 60, 55)
-        moon.simdLook(at: SIMD3<Float>(0, 0, 0))
-        scene.rootNode.addChildNode(moon)
+    private func addLights() {
+        let ambientNode = SCNNode()
+        ambient.type = .ambient
+        ambientNode.light = ambient
+        scene.rootNode.addChildNode(ambientNode)
+
+        sun.type = .directional
+        sun.castsShadow = true
+        sun.shadowMapSize = CGSize(width: 2048, height: 2048)
+        sun.shadowSampleCount = 8
+        sunNode.light = sun
+        scene.rootNode.addChildNode(sunNode)
+        lighten(nil)
 
         for _ in 0..<Self.lampCount {
             let node = SCNNode()
@@ -345,6 +371,19 @@ final class HouseScene {
         material.lightingModel = .lambert
         material.diffuse.contents = color(hex)
         return material
+    }
+
+    #if os(macOS)
+    private static func blend(_ from: UInt32, _ to: UInt32, _ part: Double) -> NSColor { color(mix(from, to, part)) }
+    #else
+    private static func blend(_ from: UInt32, _ to: UInt32, _ part: Double) -> UIColor { color(mix(from, to, part)) }
+    #endif
+
+    private static func mix(_ from: UInt32, _ to: UInt32, _ part: Double) -> UInt32 {
+        [UInt32(16), 8, 0].reduce(0) { result, shift in
+            let a = Double((from >> shift) & 0xFF), b = Double((to >> shift) & 0xFF)
+            return result | (UInt32((a + (b - a) * part).rounded()) << shift)
+        }
     }
 
     #if os(macOS)
