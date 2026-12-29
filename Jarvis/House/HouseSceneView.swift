@@ -85,9 +85,22 @@ struct HouseCamera: Equatable {
     }
 
     /// The middle of this floor, which the camera circles.
-    var target: SIMD3<Float> {
+    private var middle: SIMD3<Float> {
         let corners = self.corners
         return (corners[0] + corners[corners.count - 1]) / 2
+    }
+
+    /// How far round to the back the outside view is, from 0 to 1.
+    private var behind: Float {
+        guard floor == .out else { return 0 }
+        let part = min(max((-cos(turn) - 0.1) / 0.8, 0), 1)
+        return part * part * (3 - 2 * part)
+    }
+
+    /// What the camera looks at. From behind it's a little lower and farther
+    /// back, so the patio is in the picture.
+    var target: SIMD3<Float> {
+        middle + SIMD3<Float>(0, -5, -11) * behind
     }
 
     private static func direction(_ turn: Float, _ tilt: Float) -> SIMD3<Float> {
@@ -97,19 +110,19 @@ struct HouseCamera: Equatable {
     /// Where the camera is. Turning the house keeps the distance steady: it's
     /// worked out from the starting view.
     func eye(in size: CGSize) -> SIMD3<Float> {
-        let target = self.target
+        let middle = self.middle
         let home = Self.direction(homeTurn, homeTilt)
         let corners = self.corners
         var near: Float = 30, far: Float = 700
         for _ in 0..<14 {
-            let middle = (near + far) / 2
+            let distance = (near + far) / 2
             let fits = corners.allSatisfy { corner in
-                guard let spot = Self.view(corner, from: target + home * middle, to: target, size: size) else { return false }
+                guard let spot = Self.view(corner, from: middle + home * distance, to: middle, size: size) else { return false }
                 return abs(spot.x) <= fill.x && abs(spot.y) <= fill.y
             }
-            if fits { far = middle } else { near = middle }
+            if fits { far = distance } else { near = distance }
         }
-        return target + Self.direction(turn, tilt) * far * zoom
+        return target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind)
     }
 
     /// Which ways are right, up and forward on screen. Up always leans toward
@@ -311,7 +324,7 @@ final class HouseScene {
     /// are exported from the mockup with the plan.
     private static let surfaceSize: [String: SIMD2<Float>] = [
         "shingle": SIMD2(13, 10.5), "brick": SIMD2(7.2, 5.6), "stucco": SIMD2(9, 9),
-        "concrete": SIMD2(8, 8),
+        "concrete": SIMD2(8, 8), "flag": SIMD2(8, 8), "block": SIMD2(6, 3),
     ]
 
     /// Flat-shaded triangles, each drawn from both sides so its lighting is
