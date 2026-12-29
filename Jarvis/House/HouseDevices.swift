@@ -166,12 +166,28 @@ enum House {
         return google.hasStatus ? google.stateText : nil
     }
 
+    /// The box around the house. No reading means no box: it must never look
+    /// protected when Jarvis doesn't know that it is.
+    static func shield(_ hub: HubStore) -> HouseLook.Shield? {
+        #if DEBUG
+        // In the simulator: "-JarvisHouseShield armed" or "-JarvisHouseShield sounding".
+        if hub.status == .notSetUp, let sample = UserDefaults.standard.string(forKey: "JarvisHouseShield") {
+            return sample == "sounding" ? .sounding : .armed
+        }
+        #endif
+        let google = GoogleAlarm.shared
+        if google.hasStatus, google.armState == .alarm || google.armState == .preAlarm { return .sounding }
+        if let mirror = hub.alarmMirror, !mirror.isOffline { return mirror.state == "on" ? .armed : nil }
+        return google.hasStatus && google.armState == .armed ? .armed : nil
+    }
+
     static func look(_ hub: HubStore, floor: HouseFloor) -> HouseLook {
         guard let plan = HousePlan.shared else { return HouseLook(floor: floor) }
         let lit = plan.devices.filter { ($0.k == .light || $0.k == .tv) && isOn(hub, $0) }
         let here = lit.filter { $0.f == floor }
         return HouseLook(
             floor: floor,
+            shield: shield(hub),
             litRooms: Set(here.filter { $0.k == .light }.compactMap { plan.room(of: $0)?.id }),
             lamps: here.map { HouseLook.Lamp(position: HousePlan.point($0.x, $0.y, height: 5), isScreen: $0.k == .tv) },
             firstFloorLit: lit.contains { $0.f == .first },

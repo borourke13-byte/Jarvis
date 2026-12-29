@@ -8,7 +8,12 @@ struct HouseLook: Equatable {
         var isScreen: Bool
     }
 
+    /// The see-through box around the house while the alarm is set
+    /// (Brian, 2026-12-29): blue when armed, red when it's going off.
+    enum Shield: Equatable { case armed, sounding }
+
     var floor: HouseFloor = .out
+    var shield: Shield?
     /// Rooms whose floor glows because a light in them is on.
     var litRooms: Set<String> = []
     var lamps: [Lamp] = []
@@ -25,6 +30,8 @@ struct HouseCamera: Equatable {
     let floor: HouseFloor
     /// How much of the view the house may fill, from 0 to 1 each way.
     let fill: SIMD2<Float>
+    /// Fit the alarm's box in the view, not just the house.
+    var fitsShield: Bool
     private let homeTurn: Float
     private let homeTilt: Float
     private(set) var turn: Float
@@ -36,8 +43,9 @@ struct HouseCamera: Equatable {
 
     /// The starting view of a floor. A tall, narrow screen looks from higher
     /// up, so the rooms use more of its height.
-    init(_ floor: HouseFloor, narrow: Bool = false, fill: SIMD2<Float> = SIMD2(0.9, 0.7)) {
+    init(_ floor: HouseFloor, narrow: Bool = false, fill: SIMD2<Float> = SIMD2(0.9, 0.7), fitsShield: Bool = false) {
         self.floor = floor
+        self.fitsShield = fitsShield
         self.fill = fill
         homeTurn = floor == .out ? -0.5 : -0.12
         homeTilt = floor == .out ? 0.24 : (narrow ? 1.2 : 0.95)
@@ -59,13 +67,14 @@ struct HouseCamera: Equatable {
 
     /// The corners of the box that holds this floor.
     private var corners: [SIMD3<Float>] {
-        let (x, y, top): (ClosedRange<Double>, ClosedRange<Double>, Double)
+        var (x, y, top): (ClosedRange<Double>, ClosedRange<Double>, Double)
         switch floor {
         case .out: (x, y, top) = (-1...51, -1...45, 26)
         case .up: (x, y, top) = (22...50, 4...40, 4)
         case .first: (x, y, top) = (0...50, 0...44, 4)
         case .base: (x, y, top) = (0...50, 0...38, 4)
         }
+        if fitsShield { (x, y, top) = HouseShield.box(floor) }
         return [x.lowerBound, x.upperBound].flatMap { px in
             [y.lowerBound, y.upperBound].flatMap { py in
                 [0, top].map { HousePlan.point(px, py, height: $0) }
@@ -150,6 +159,7 @@ final class HouseScene {
     private var slabs: [String: SCNMaterial] = [:]
     private var lamps: [SCNNode] = []
     private var shown: HouseLook?
+    private let shield = HouseShield()
 
     private static let lampCount = 6
 
@@ -162,6 +172,7 @@ final class HouseScene {
         cameraNode.camera = camera
         scene.rootNode.addChildNode(cameraNode)
         addLights()
+        scene.rootNode.addChildNode(shield.node)
         guard let plan = HousePlan.shared else { return }
         for floor in HouseFloor.allCases {
             let node = SCNNode()
@@ -198,6 +209,7 @@ final class HouseScene {
         guard look != shown else { return }
         shown = look
         for (floor, node) in floors { node.isHidden = floor != look.floor }
+        shield.show(look.shield, around: look.floor)
         roles["doorShut"]?.forEach { $0.isHidden = look.garageOpen }
         roles["doorOpen"]?.forEach { $0.isHidden = !look.garageOpen }
         roles["lawn"]?.forEach { $0.isHidden = !look.showsLawn }
@@ -319,6 +331,8 @@ struct HouseSceneView {
     let look: HouseLook
     let camera: HouseCamera
     let size: CGSize
+    /// Whether the alarm's walls move. Off for people who reduce motion.
+    var moves = false
     /// Nil makes the picture ignore the pointer, as on the board tile.
     var onDrag: ((CGSize) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
@@ -332,6 +346,16 @@ struct HouseSceneView {
         view.allowsCameraControl = false
         view.autoenablesDefaultLighting = false
         view.backgroundColor = .clear
+        view.preferredFramesPerSecond = 30
+    }
+
+    /// Draws all the time only while the alarm's walls are moving.
+    @MainActor
+    fileprivate func animate(_ view: SCNView) {
+        let moving = moves && look.shield != nil
+        guard view.rendersContinuously != moving else { return }
+        view.rendersContinuously = moving
+        view.isPlaying = moving
     }
 }
 
@@ -351,6 +375,7 @@ extension HouseSceneView: NSViewRepresentable {
         view.onDrag = onDrag
         view.onZoom = onZoom
         context.coordinator.update(look, camera: camera, size: size)
+        animate(view)
         view.needsDisplay = true
     }
 }
@@ -393,6 +418,7 @@ extension HouseSceneView: UIViewRepresentable {
 
     func updateUIView(_ view: SCNView, context: Context) {
         context.coordinator.update(look, camera: camera, size: size)
+        animate(view)
         view.setNeedsDisplay()
     }
 }

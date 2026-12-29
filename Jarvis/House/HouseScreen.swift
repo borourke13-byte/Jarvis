@@ -4,6 +4,8 @@ import SwiftUI
 /// what's on where, and tap a device to use it.
 struct HouseScreen: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var floor: HouseFloor = .out
     @State private var camera = HouseCamera(.out)
     @State private var panel: HousePanel?
@@ -52,9 +54,17 @@ struct HouseScreen: View {
 
     // MARK: The picture
 
+    /// The camera as shown: it steps back a little while the alarm's box is up.
+    private var view: HouseCamera {
+        var view = camera
+        view.fitsShield = House.shield(hub) != nil
+        return view
+    }
+
     private func picture(_ size: CGSize) -> some View {
         let scene = HouseSceneView(
-            look: House.look(hub, floor: floor), camera: camera, size: size,
+            look: House.look(hub, floor: floor), camera: view, size: size,
+            moves: !reduceMotion && scenePhase != .background,
             onDrag: { camera.drag(by: $0) }, onZoom: { camera.zoom(by: $0) }
         )
         .accessibilityElement()
@@ -89,7 +99,7 @@ struct HouseScreen: View {
     private func pinSpots(_ plan: HousePlan, in size: CGSize, wide: Bool) -> [PlacedDevice] {
         let outside = floor == .out
         let devices = plan.devices.filter { outside ? $0.isOutside : $0.f == floor }
-        let projected = camera.project(devices.map { $0.position(outside: outside) }, in: size)
+        let projected = view.project(devices.map { $0.position(outside: outside) }, in: size)
         var result: [PlacedDevice] = zip(devices, projected).compactMap { device, spot in
             // Once its place is off the screen, so is the pin.
             guard let spot, CGRect(origin: .zero, size: size).contains(spot) else { return nil }
@@ -128,7 +138,7 @@ struct HouseScreen: View {
                 let spots = [0.5, 0.72, 0.28, 0.86, 0.14].map {
                     HousePlan.point(room.x + room.w / 2, room.y + room.d * $0, height: 0.2)
                 }
-                let choices = camera.project(spots, in: size).compactMap { $0 }
+                let choices = view.project(spots, in: size).compactMap { $0 }
                 let clear = choices.first { choice in
                     !pins.contains { abs($0.x - choice.x) < 50 && abs($0.y - choice.y) < (wide ? 34 : 25) }
                 }
@@ -510,10 +520,17 @@ private struct HousePanelView: View {
 /// something on that floor is on and its garage door as it really is.
 struct HouseTile: View {
     @Environment(HubStore.self) private var hub
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         GeometryReader { space in
-            HouseSceneView(look: look, camera: HouseCamera(.out, fill: SIMD2(0.96, 0.96)), size: space.size)
+            HouseSceneView(
+                look: look,
+                camera: HouseCamera(.out, fill: SIMD2(0.96, 0.96), fitsShield: look.shield != nil),
+                size: space.size,
+                moves: !reduceMotion && scenePhase != .background
+            )
         }
         // The picture runs under the tile's heading and out to its edges, so
         // the house is as large as the tile allows.
@@ -533,6 +550,7 @@ struct HouseTile: View {
         guard hub.hasLoaded else { return "Waiting for the hub" }
         let on = House.thingsOn(hub).count
         let door = Garage.doors(hub).first.map { ", garage \($0.isOffline ? "not reporting" : $0.state)" } ?? ""
-        return (on == 0 ? "Everything off" : "\(on) on") + door
+        let alarm = House.alarm(hub).map { ", alarm \($0.lowercased())" } ?? ""
+        return (on == 0 ? "Everything off" : "\(on) on") + door + alarm
     }
 }
