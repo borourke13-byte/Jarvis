@@ -271,12 +271,20 @@ final class HouseScene {
         }
     }
 
+    /// How many feet each surface's picture covers, across and up. The pictures
+    /// are exported from the mockup with the plan.
+    private static let surfaceSize: [String: SIMD2<Float>] = [
+        "shingle": SIMD2(13, 10.5), "brick": SIMD2(7.2, 5.6), "stucco": SIMD2(9, 9),
+    ]
+
     /// Flat-shaded triangles, each drawn from both sides so its lighting is
     /// right whichever way it faces.
     private static func geometry(_ part: HousePlan.Part) -> SCNGeometry {
         var vertices: [SCNVector3] = []
         var normals: [SCNVector3] = []
+        var pattern: [CGPoint] = []
         let points = part.points
+        let covers = surfaceSize[part.surface]
         vertices.reserveCapacity(points.count / 3 * 2)
         normals.reserveCapacity(points.count / 3 * 2)
         func corner(_ index: Int) -> SIMD3<Float> {
@@ -287,6 +295,16 @@ final class HouseScene {
             let cross = simd_cross(b - a, c - a)
             guard simd_length(cross) > 0.000001 else { continue }
             let normal = simd_normalize(cross)
+            if let covers {
+                // Laid out in feet: courses run level, and climb the wall or roof.
+                var along = simd_cross(SIMD3<Float>(0, 1, 0), normal)
+                along = simd_length(along) < 0.01 ? SIMD3<Float>(1, 0, 0) : simd_normalize(along)
+                let climb = simd_cross(normal, along)
+                for point in [a, b, c, a, c, b] {
+                    // Pictures count down from their top edge, hence the minus.
+                    pattern.append(CGPoint(x: CGFloat(simd_dot(point, along) / covers.x), y: CGFloat(-simd_dot(point, climb) / covers.y)))
+                }
+            }
             for point in [a, b, c] {
                 vertices.append(SCNVector3(point))
                 normals.append(SCNVector3(normal))
@@ -297,11 +315,21 @@ final class HouseScene {
             }
         }
         let indices = (0..<Int32(vertices.count)).map { $0 }
+        var sources = [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)]
+        if covers != nil { sources.append(SCNGeometrySource(textureCoordinates: pattern)) }
         let geometry = SCNGeometry(
-            sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)],
+            sources: sources,
             elements: [SCNGeometryElement(indices: indices, primitiveType: .triangles)]
         )
         let material = Self.material(UInt32(part.color, radix: 16) ?? 0xCCCCCC)
+        // Without its picture, a surface keeps its plain color.
+        if covers != nil, let picture = Bundle.main.url(forResource: "House-\(part.surface)", withExtension: "jpg") {
+            material.diffuse.contents = picture
+            material.diffuse.wrapS = .repeat
+            material.diffuse.wrapT = .repeat
+            material.diffuse.mipFilter = .linear
+            material.diffuse.maxAnisotropy = 8
+        }
         if part.opacity < 1 {
             material.transparency = CGFloat(part.opacity)
             material.writesToDepthBuffer = false
