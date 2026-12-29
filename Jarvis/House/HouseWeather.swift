@@ -60,12 +60,15 @@ final class HouseWeather {
         guard kind != shown || moves != moving else { return }
         shown = kind
         moving = moves
-        node.removeAllParticleSystems()
-        node.childNodes.forEach { $0.removeFromParentNode() }
+        for child in node.childNodes {
+            // Without the reset, flakes already in the air would go on falling.
+            child.particleSystems?.forEach { $0.reset() }
+            child.removeFromParentNode()
+        }
         guard moves else { return }
         if kind.rain { add(Self.rain(heavy: kind.heavy), height: Self.top) }
         if kind.snow { add(Self.snow(), height: Self.top) }
-        if kind.fog { add(Self.mist(fogColor), height: 9) }
+        if kind.fog { addMist(fogColor) }
     }
 
     private func add(_ system: SCNParticleSystem, height: CGFloat) {
@@ -77,6 +80,47 @@ final class HouseWeather {
         source.addParticleSystem(system)
         node.addChildNode(source)
     }
+
+    /// Soft patches that drift by and fade in and out. They're drawn over the
+    /// house without looking at depth: where a flat patch cut through a wall or
+    /// the lawn it left a hard line.
+    private func addMist(_ color: Any) {
+        for index in 0..<Self.patches.count {
+            let patch = Self.patches[index]
+            let sheet = SCNPlane(width: patch.width, height: patch.height)
+            let material = SCNMaterial()
+            material.lightingModel = .constant
+            material.diffuse.contents = Self.dot
+            material.multiply.contents = color
+            material.isDoubleSided = true
+            material.writesToDepthBuffer = false
+            material.readsFromDepthBuffer = false
+            sheet.materials = [material]
+            let child = SCNNode(geometry: sheet)
+            child.castsShadow = false
+            child.renderingOrder = 4
+            child.opacity = 0
+            child.constraints = [SCNBillboardConstraint()]
+            let start = SCNVector3(patch.x, patch.y, patch.z)
+            child.position = start
+            let pass = SCNAction.group([
+                .moveBy(x: 34, y: 0, z: 0, duration: 24),
+                .sequence([.fadeOpacity(to: 0.2, duration: 8), .wait(duration: 8), .fadeOpacity(to: 0, duration: 8)]),
+            ])
+            child.runAction(.sequence([
+                .wait(duration: Double(index % 6) * 4),
+                .repeatForever(.sequence([pass, .move(to: start, duration: 0)])),
+            ]))
+            node.addChildNode(child)
+        }
+    }
+
+    /// Where each patch of mist starts and how large it is, in feet.
+    private static let patches: [(x: CGFloat, y: CGFloat, z: CGFloat, width: CGFloat, height: CGFloat)] = [
+        (-52, 6, 26, 56, 15), (-20, 5, 34, 62, 13), (12, 7, 28, 54, 16), (-44, 9, -18, 60, 18),
+        (-8, 10, -26, 64, 17), (20, 8, -20, 56, 16), (-60, 7, 4, 52, 15), (28, 6, 6, 54, 14),
+        (-34, 5, 40, 58, 12), (4, 12, -34, 66, 18), (-24, 8, 18, 50, 14), (26, 5, 38, 56, 12),
+    ]
 
     // MARK: What falls and drifts
 
@@ -121,24 +165,6 @@ final class HouseWeather {
         system.particleSize = 0.28
         system.particleSizeVariation = 0.12
         system.warmupDuration = Double(top / speed)
-        return system
-    }
-
-    private static func mist(_ color: Any) -> SCNParticleSystem {
-        let system = Self.system(color, height: 8)
-        system.emittingDirection = SCNVector3(1, 0, 0)
-        system.particleVelocity = 2.5
-        system.particleLifeSpan = 20
-        system.birthRate = 1.3
-        system.particleSize = 17
-        system.particleSizeVariation = 5
-        system.warmupDuration = 20
-        // Each patch fades in and out, so none of them pops.
-        let fade = CAKeyframeAnimation()
-        fade.values = [0, 0.28, 0.28, 0]
-        fade.keyTimes = [0, 0.35, 0.65, 1]
-        fade.duration = 1
-        system.propertyControllers = [.opacity: SCNParticlePropertyController(animation: fade)]
         return system
     }
 
