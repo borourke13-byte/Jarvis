@@ -106,9 +106,33 @@ enum Sprinklers {
         hub.entities.values
             .filter { entity in
                 let platform = hub.platforms[entity.entityId] ?? ""
-                return (platform.contains("rainbird") || platform.contains("rain_bird")) && entity.domain != "switch"
+                // Readings only: program buttons and the schedule aren't readings.
+                return (platform.contains("rainbird") || platform.contains("rain_bird"))
+                    && ["sensor", "binary_sensor", "number"].contains(entity.domain)
             }
-            .sorted { $0.name < $1.name }
+            // The connector gives rain delay twice (a setting and a sensor); keep one.
+            .filter { !($0.domain == "sensor" && $0.entityId.hasSuffix("_raindelay")) }
+            .sorted { readingName($0) < readingName($1) }
+    }
+
+    /// "Rain sensor" rather than "Rain Bird Controller Rainsensor".
+    static func readingName(_ entity: HubEntity) -> String {
+        var name = shortName(entity)
+        for prefix in ["Controller "] where name.hasPrefix(prefix) { name = String(name.dropFirst(prefix.count)) }
+        let fixes = ["Rainsensor": "Rain sensor", "Raindelay": "Rain delay"]
+        return fixes[name] ?? name
+    }
+
+    static func readingValue(_ entity: HubEntity) -> String {
+        if entity.isOffline { return "Offline" }
+        if entity.domain == "binary_sensor" { return entity.state == "on" ? "Rain detected" : "No rain" }
+        let unit = entity["unit_of_measurement"]?.string ?? ""
+        let number = Double(entity.state).map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? entity.state.capitalized
+        switch unit {
+        case "d": return number == "1" ? "1 day" : "\(number) days"
+        case "": return number
+        default: return "\(number) \(unit)"
+        }
     }
 }
 
@@ -132,7 +156,7 @@ struct SprinklersScreen: View {
                     Image(systemName: running.isEmpty ? "drop" : "drop.fill")
                         .font(.title)
                         .foregroundStyle(running.isEmpty ? Theme.secondary : Theme.accent)
-                    Text(running.isEmpty ? "All zones off" : "Watering: \(running.map(\.name).joined(separator: ", "))")
+                    Text(running.isEmpty ? "All zones off" : "Watering: \(running.map(Sprinklers.shortName).joined(separator: ", "))")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Theme.text)
                 }
@@ -143,7 +167,7 @@ struct SprinklersScreen: View {
                         HStack {
                             Image(systemName: zone.state == "on" ? "drop.fill" : "drop")
                                 .foregroundStyle(zone.state == "on" ? Theme.accent : Theme.secondary)
-                            Text(zone.name).foregroundStyle(Theme.text).lineLimit(2)
+                            Text(Sprinklers.shortName(zone)).foregroundStyle(Theme.text).lineLimit(2)
                             if zone.isOffline { OfflineBadge() }
                             Spacer()
                             if zone.state == "on" || !locked {
@@ -169,7 +193,7 @@ struct SprinklersScreen: View {
                 }
             }
             .confirmationDialog(
-                "Start \(zoneToStart?.name ?? "this zone")?",
+                "Start \(zoneToStart.map(Sprinklers.shortName) ?? "this zone")?",
                 isPresented: Binding(get: { zoneToStart != nil }, set: { if !$0 { zoneToStart = nil } }),
                 titleVisibility: .visible
             ) {
@@ -190,9 +214,9 @@ struct SprinklersScreen: View {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(extras) { item in
                             HStack {
-                                Text(item.name).foregroundStyle(Theme.text)
+                                Text(Sprinklers.readingName(item)).foregroundStyle(Theme.text)
                                 Spacer()
-                                Text("\(item.state) \(item["unit_of_measurement"]?.string ?? "")")
+                                Text(Sprinklers.readingValue(item))
                                     .foregroundStyle(Theme.secondary)
                             }
                         }
@@ -262,7 +286,7 @@ struct SprinklersTile: View {
                         if !extras.isEmpty {
                             HStack(spacing: 14) {
                                 ForEach(Array(extras)) { extra in
-                                    Text("\(Sprinklers.shortName(extra)): \(extra.state.capitalized)")
+                                    Text("\(Sprinklers.readingName(extra)): \(Sprinklers.readingValue(extra))")
                                         .lineLimit(1)
                                 }
                             }
