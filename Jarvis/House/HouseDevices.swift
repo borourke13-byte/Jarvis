@@ -38,6 +38,13 @@ enum House {
     static func isKitchenLight(_ device: HousePlan.Device) -> Bool { device.id.hasPrefix("kitchen") }
 
     static func isOn(_ hub: HubStore, _ device: HousePlan.Device) -> Bool {
+        #if DEBUG
+        // For checking the lighting in the simulator, which has no hub:
+        // launched with "-JarvisHouseSample YES", a few lights look on.
+        if hub.status == .notSetUp, UserDefaults.standard.bool(forKey: "JarvisHouseSample") {
+            return ["kitchen1", "kitchen2", "kitchen3", "tree", "lrtv"].contains(device.id)
+        }
+        #endif
         guard let entity = Self.entity(hub, device), !entity.isOffline else { return false }
         switch device.k {
         case .light: return entity.state == "on"
