@@ -1,8 +1,9 @@
 import SceneKit
 import SwiftUI
 
-/// The see-through box around the house while the alarm is set, with soft
-/// waves drifting up its walls and around the house (Brian, 2026-12-29).
+/// The see-through box around the house while the alarm is set (Brian,
+/// 2026-12-29): barely tinted walls with soft waves drifting up and both ways
+/// around, and bright lines that sweep from the ground to the top.
 @MainActor
 final class HouseShield {
     let node = SCNNode()
@@ -35,13 +36,16 @@ final class HouseShield {
     private func build(_ shield: HouseLook.Shield, _ floor: HouseFloor) {
         node.childNodes.forEach { $0.removeFromParentNode() }
         let hex: UInt32 = shield == .armed ? 0x4AA8FF : 0xFF5A4A
-        let fill = Self.material(Self.color(hex), opacity: 0.13)
-        let lid = Self.material(Self.color(hex), opacity: 0.07)
-        let edge = Self.material(Self.color(hex), opacity: 0.75)
-        let up = Self.material(Self.waves(hex, Self.rising) as Any, opacity: 0.55)
-        let around = Self.material(Self.waves(hex, Self.circling) as Any, opacity: 0.5)
-        Self.drift(up, x: 0, y: -1, seconds: 5)
-        Self.drift(around, x: -1, y: 0, seconds: 9)
+        let fill = Self.material(Self.color(hex), opacity: 0.045)
+        let lid = Self.material(Self.color(hex), opacity: 0.025)
+        let edge = Self.material(Self.color(hex), opacity: 0.5)
+        let up = Self.material(Self.waves(hex, Self.rising) as Any, opacity: 0.34)
+        let circling = Self.waves(hex, Self.circling)
+        let around = Self.material(circling as Any, opacity: 0.3)
+        let back = Self.material(circling as Any, opacity: 0.2)
+        Self.drift(up, x: 0, y: -1, seconds: 2.4)
+        Self.drift(around, x: -1, y: 0, seconds: 4)
+        Self.drift(back, x: 1, y: 0, seconds: 5)
 
         let (x, y, height) = Self.box(floor)
         let corners = [(x.lowerBound, y.lowerBound), (x.upperBound, y.lowerBound), (x.upperBound, y.upperBound), (x.lowerBound, y.upperBound)]
@@ -52,6 +56,8 @@ final class HouseShield {
         let distance = 2 * (x.upperBound - x.lowerBound + y.upperBound - y.lowerBound)
         let repeats = (distance / 20).rounded()
         var walked = 0.0
+        let sweeps = [0.0, 0.5].map { addSweep(startingAt: $0, height: height) }
+        let line = Self.material(Self.color(hex), opacity: 0.55)
         for index in corners.indices {
             let from = corners[index], to = corners[(index + 1) % corners.count]
             let length = abs(from.0 - to.0) + abs(from.1 - to.1)
@@ -63,6 +69,12 @@ final class HouseShield {
             let pattern = [CGPoint(x: left, y: 0), CGPoint(x: right, y: 0), CGPoint(x: right, y: top), CGPoint(x: left, y: top)]
             for (order, material) in [fill, up, around].enumerated() {
                 add(Self.quad(wall, pattern, material), order: 5 + order)
+            }
+            // The same pattern, twice as fine, going the other way.
+            let fine = pattern.map { CGPoint(x: $0.x * 2, y: $0.y * 1.5) }
+            add(Self.quad(wall, fine, back), order: 7)
+            for sweep in sweeps {
+                addBar(from: wall[0], to: wall[1], line, thickness: floor == .out ? 0.4 : 0.22, on: sweep)
             }
             addBar(from: wall[0], to: wall[1], edge)
             addBar(from: wall[3], to: wall[2], edge)
@@ -83,15 +95,35 @@ final class HouseShield {
     }
 
     /// A thin bright bar along one edge. Every edge runs along one axis.
-    private func addBar(from start: SIMD3<Float>, to end: SIMD3<Float>, _ material: SCNMaterial) {
-        let size = simd_abs(end - start) + SIMD3<Float>(repeating: 0.16)
+    private func addBar(from start: SIMD3<Float>, to end: SIMD3<Float>, _ material: SCNMaterial, thickness: Float = 0.16, on parent: SCNNode? = nil) {
+        let size = simd_abs(end - start) + SIMD3<Float>(repeating: thickness)
         let bar = SCNBox(width: CGFloat(size.x), height: CGFloat(size.y), length: CGFloat(size.z), chamferRadius: 0)
         bar.materials = [material]
         let child = SCNNode(geometry: bar)
         child.simdPosition = (start + end) / 2
         child.renderingOrder = 8
         child.castsShadow = false
-        node.addChildNode(child)
+        (parent ?? node).addChildNode(child)
+    }
+
+    /// Carries a line around the house from the ground to the top, over and
+    /// over, fading in and out. Unseen while the picture holds still.
+    private func addSweep(startingAt part: Double, height: Double) -> SCNNode {
+        let sweep = SCNNode()
+        sweep.opacity = 0
+        sweep.runAction(Self.rise(startingAt: part, height: height))
+        node.addChildNode(sweep)
+        return sweep
+    }
+
+    /// SceneKit runs this on its drawing thread, so it stays off the main actor.
+    nonisolated private static func rise(startingAt part: Double, height: Double) -> SCNAction {
+        let seconds = 3.2
+        return .repeatForever(.customAction(duration: seconds) { node, elapsed in
+            let done = (Double(elapsed) / seconds + part).truncatingRemainder(dividingBy: 1)
+            node.simdPosition.y = Float(done * height)
+            node.opacity = CGFloat(sin(Double.pi * done))
+        })
     }
 
     private static func quad(_ corners: [SIMD3<Float>], _ pattern: [CGPoint], _ material: SCNMaterial) -> SCNGeometry {
