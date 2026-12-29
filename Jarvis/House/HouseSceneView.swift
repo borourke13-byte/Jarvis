@@ -15,22 +15,34 @@ struct HouseLook: Equatable {
     var firstFloorLit = false
     var upstairsLit = false
     var garageOpen = false
+    /// The board tile leaves the lawn out, since its edges would cut it off.
+    var showsLawn = true
 }
 
 /// A camera that circles the house. The same math places the device pins, so
 /// they always sit where the picture shows them.
 struct HouseCamera: Equatable {
-    var turn: Float
-    var tilt: Float
-    var distance: Float
-    var height: Float
+    let floor: HouseFloor
+    /// How much of the view the house may fill, from 0 to 1 each way.
+    let fill: SIMD2<Float>
+    private let homeTurn: Float
+    private let homeTilt: Float
+    private(set) var turn: Float
+    private(set) var tilt: Float
+    /// 1 is the distance where the whole floor just fits.
+    private(set) var zoom: Float = 1
 
     static let fieldOfView: Float = 32
 
-    static func home(for floor: HouseFloor) -> HouseCamera {
-        floor == .out
-            ? HouseCamera(turn: -0.5, tilt: 0.24, distance: 118, height: 9)
-            : HouseCamera(turn: -0.12, tilt: 0.95, distance: 104, height: 0)
+    /// The starting view of a floor. A tall, narrow screen looks from higher
+    /// up, so the rooms use more of its height.
+    init(_ floor: HouseFloor, narrow: Bool = false, fill: SIMD2<Float> = SIMD2(0.9, 0.7)) {
+        self.floor = floor
+        self.fill = fill
+        homeTurn = floor == .out ? -0.5 : -0.12
+        homeTilt = floor == .out ? 0.24 : (narrow ? 1.2 : 0.95)
+        turn = homeTurn
+        tilt = homeTilt
     }
 
     mutating func drag(by change: CGSize) {
@@ -39,33 +51,75 @@ struct HouseCamera: Equatable {
     }
 
     mutating func zoom(by factor: CGFloat) {
-        distance = min(260, max(35, distance * Float(factor)))
+        zoom = min(2.2, max(0.35, zoom * Float(factor)))
     }
 
-    var target: SIMD3<Float> { SIMD3(0, height, 0) }
+    /// The corners of the box that holds this floor.
+    private var corners: [SIMD3<Float>] {
+        let (x, y, top): (ClosedRange<Double>, ClosedRange<Double>, Double)
+        switch floor {
+        case .out: (x, y, top) = (-1...51, -1...45, 26)
+        case .up: (x, y, top) = (22...50, 4...40, 4)
+        case .first: (x, y, top) = (0...50, 0...44, 4)
+        case .base: (x, y, top) = (0...50, 0...38, 4)
+        }
+        return [x.lowerBound, x.upperBound].flatMap { px in
+            [y.lowerBound, y.upperBound].flatMap { py in
+                [0, top].map { HousePlan.point(px, py, height: $0) }
+            }
+        }
+    }
 
-    /// Farther back on a narrow screen, so the whole house fits its width.
+    /// The middle of this floor, which the camera circles.
+    var target: SIMD3<Float> {
+        let corners = self.corners
+        return (corners[0] + corners[corners.count - 1]) / 2
+    }
+
+    private static func direction(_ turn: Float, _ tilt: Float) -> SIMD3<Float> {
+        SIMD3(sin(turn) * cos(tilt), sin(tilt), cos(turn) * cos(tilt))
+    }
+
+    /// Where the camera is. Turning the house keeps the distance steady: it's
+    /// worked out from the starting view.
     func eye(in size: CGSize) -> SIMD3<Float> {
-        let aspect = Float(size.width / max(size.height, 1))
-        let reach = distance * max(1, 1.35 / max(aspect, 0.2))
-        return target + reach * SIMD3(sin(turn) * cos(tilt), sin(tilt), cos(turn) * cos(tilt))
+        let target = self.target
+        let home = Self.direction(homeTurn, homeTilt)
+        let corners = self.corners
+        var near: Float = 30, far: Float = 700
+        for _ in 0..<14 {
+            let middle = (near + far) / 2
+            let fits = corners.allSatisfy { corner in
+                guard let spot = Self.view(corner, from: target + home * middle, to: target, size: size) else { return false }
+                return abs(spot.x) <= fill.x && abs(spot.y) <= fill.y
+            }
+            if fits { far = middle } else { near = middle }
+        }
+        return target + Self.direction(turn, tilt) * far * zoom
     }
 
-    /// Where a point of the house lands on screen.
-    func project(_ point: SIMD3<Float>, in size: CGSize) -> CGPoint? {
+    /// Screen position from -1 to 1 each way, or nil behind the camera.
+    private static func view(_ point: SIMD3<Float>, from eye: SIMD3<Float>, to target: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
         guard size.width > 0, size.height > 0 else { return nil }
-        let eye = self.eye(in: size)
         let forward = simd_normalize(target - eye)
         let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
         let up = simd_cross(right, forward)
         let offset = point - eye
         let depth = simd_dot(offset, forward)
         guard depth > 1 else { return nil }
-        let half = tan(Self.fieldOfView * .pi / 360) * depth
+        let half = tan(fieldOfView * .pi / 360) * depth
         let aspect = Float(size.width / size.height)
-        let x = simd_dot(offset, right) / (half * aspect)
-        let y = simd_dot(offset, up) / half
-        return CGPoint(x: CGFloat((x + 1) / 2) * size.width, y: CGFloat((1 - y) / 2) * size.height)
+        return SIMD2(simd_dot(offset, right) / (half * aspect), simd_dot(offset, up) / half)
+    }
+
+    /// Where points of the house land on screen.
+    func project(_ points: [SIMD3<Float>], in size: CGSize) -> [CGPoint?] {
+        let eye = self.eye(in: size), target = self.target
+        return points.map { point in
+            Self.view(point, from: eye, to: target, size: size).map {
+                CGPoint(x: CGFloat(($0.x + 1) / 2) * size.width, y: CGFloat((1 - $0.y) / 2) * size.height)
+            }
+        }
     }
 }
 
@@ -103,7 +157,8 @@ final class HouseScene {
             let node = SCNNode(geometry: Self.geometry(part))
             node.castsShadow = part.shadow
             floors[floor]?.addChildNode(node)
-            if !part.role.isEmpty { roles[part.role, default: []].append(node) }
+            let role = part.color == "35503a" ? "lawn" : part.role
+            if !role.isEmpty { roles[role, default: []].append(node) }
         }
         for room in plan.rooms {
             let slab = SCNBox(width: CGFloat(room.w), height: 0.12, length: CGFloat(room.d), chamferRadius: 0)
@@ -124,6 +179,7 @@ final class HouseScene {
         for (floor, node) in floors { node.isHidden = floor != look.floor }
         roles["doorShut"]?.forEach { $0.isHidden = look.garageOpen }
         roles["doorOpen"]?.forEach { $0.isHidden = !look.garageOpen }
+        roles["lawn"]?.forEach { $0.isHidden = !look.showsLawn }
         glow("firstWindows", look.firstFloorLit)
         glow("upWindows", look.upstairsLit)
         for (id, material) in slabs {

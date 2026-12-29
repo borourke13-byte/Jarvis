@@ -5,7 +5,7 @@ import SwiftUI
 struct HouseScreen: View {
     @Environment(HubStore.self) private var hub
     @State private var floor: HouseFloor = .out
-    @State private var camera = HouseCamera.home(for: .out)
+    @State private var camera = HouseCamera(.out)
     @State private var panel: HousePanel?
     @State private var opened: Area?
     @State private var lastDrag: CGSize = .zero
@@ -17,7 +17,7 @@ struct HouseScreen: View {
                 let wide = space.size.width > 700
                 ZStack {
                     picture(space.size)
-                    names(plan, in: space.size)
+                    names(plan, in: space.size, wide: wide)
                     pins(plan, in: space.size, wide: wide)
                     overlays(plan, wide: wide)
                 }
@@ -84,29 +84,72 @@ struct HouseScreen: View {
         #endif
     }
 
-    private func names(_ plan: HousePlan, in size: CGSize) -> some View {
-        ForEach(plan.rooms.filter { $0.f == floor && $0.w * $0.d >= 60 }) { room in
-            if let spot = camera.project(room.center, in: size) {
-                Text(room.name)
-                    .font(size.width > 700 ? .subheadline.weight(.semibold) : .caption2.weight(.semibold))
-                    .foregroundStyle(Theme.text.opacity(0.75))
-                    .shadow(color: .black, radius: 3)
-                    .position(spot)
+    /// The devices on this floor and where their pins go. Pins that would
+    /// cover each other are nudged apart.
+    private func pinSpots(_ plan: HousePlan, in size: CGSize, wide: Bool) -> [PlacedDevice] {
+        let outside = floor == .out
+        let devices = plan.devices.filter { outside ? $0.isOutside : $0.f == floor }
+        let projected = camera.project(devices.map { $0.position(outside: outside) }, in: size)
+        var result: [PlacedDevice] = zip(devices, projected).compactMap { device, spot in
+            spot.map { PlacedDevice(device: device, spot: $0) }
+        }
+        let gap: CGFloat = wide ? 48 : 37
+        for _ in 0..<12 {
+            for a in result.indices {
+                for b in result.indices where b > a {
+                    var dx = result[b].spot.x - result[a].spot.x
+                    let dy = result[b].spot.y - result[a].spot.y
+                    var distance = hypot(dx, dy)
+                    guard distance < gap else { continue }
+                    if distance < 0.5 { dx = 1; distance = 1 }
+                    let push = (gap - distance) / 2 / distance
+                    result[a].spot.x -= dx * push
+                    result[a].spot.y -= dy * push
+                    result[b].spot.x += dx * push
+                    result[b].spot.y += dy * push
+                }
             }
+        }
+        for index in result.indices {
+            result[index].spot.x = min(max(result[index].spot.x, 24), max(size.width - 24, 24))
+            result[index].spot.y = min(max(result[index].spot.y, 24), max(size.height - 24, 24))
+        }
+        return result
+    }
+
+    /// Each name goes in the first part of its room that no pin covers.
+    private func names(_ plan: HousePlan, in size: CGSize, wide: Bool) -> some View {
+        let pins = pinSpots(plan, in: size, wide: wide).map(\.spot)
+        let shown: [PlacedRoom] = plan.rooms
+            .filter { $0.f == floor && $0.w * $0.d >= 60 }
+            .compactMap { room in
+                let spots = [0.5, 0.72, 0.28, 0.86, 0.14].map {
+                    HousePlan.point(room.x + room.w / 2, room.y + room.d * $0, height: 0.2)
+                }
+                let choices = camera.project(spots, in: size).compactMap { $0 }
+                let clear = choices.first { choice in
+                    !pins.contains { abs($0.x - choice.x) < 50 && abs($0.y - choice.y) < (wide ? 34 : 25) }
+                }
+                return (clear ?? choices.first).map { PlacedRoom(room: room, spot: $0) }
+            }
+        return ForEach(shown) { item in
+            Text(item.room.name)
+                .font(wide ? .subheadline.weight(.semibold) : .caption2.weight(.semibold))
+                .foregroundStyle(Theme.text.opacity(0.8))
+                .shadow(color: .black, radius: 3)
+                .fixedSize()
+                .position(item.spot)
         }
         .allowsHitTesting(false)
     }
 
     private func pins(_ plan: HousePlan, in size: CGSize, wide: Bool) -> some View {
-        let outside = floor == .out
-        return ForEach(plan.devices.filter { outside ? $0.isOutside : $0.f == floor }) { device in
-            if let spot = camera.project(device.position(outside: outside), in: size) {
-                let hidden = outside && device.isAtBack == (cos(camera.turn) > 0)
-                HousePin(device: device, selected: panel == .device(device.id), showsName: wide) { tap(device) }
-                    .opacity(hidden ? 0.35 : 1)
-                    .position(x: min(max(spot.x, 26), max(size.width - 26, 26)),
-                              y: min(max(spot.y, 26), max(size.height - 26, 26)))
-            }
+        ForEach(pinSpots(plan, in: size, wide: wide)) { item in
+            let device = item.device
+            let hidden = floor == .out && device.isAtBack == (cos(camera.turn) > 0)
+            HousePin(device: device, selected: panel == .device(device.id), wide: wide) { tap(device) }
+                .opacity(hidden ? 0.35 : 1)
+                .position(item.spot)
         }
     }
 
@@ -133,7 +176,7 @@ struct HouseScreen: View {
                         .frame(maxWidth: wide ? 380 : .infinity)
                 }
             }
-            floorPicker
+            floorPicker(wide: wide)
         }
         .padding(16)
     }
@@ -181,12 +224,12 @@ struct HouseScreen: View {
         .contentShape(Capsule())
     }
 
-    private var floorPicker: some View {
+    private func floorPicker(wide: Bool) -> some View {
         HStack(spacing: 0) {
             ForEach(HouseFloor.allCases) { item in
                 Button {
                     floor = item
-                    camera = .home(for: item)
+                    camera = HouseCamera(item, narrow: !wide)
                     panel = nil
                 } label: {
                     Text(item.title)
@@ -209,6 +252,18 @@ struct HouseScreen: View {
     }
 }
 
+private struct PlacedDevice: Identifiable {
+    let device: HousePlan.Device
+    var spot: CGPoint
+    var id: String { device.id }
+}
+
+private struct PlacedRoom: Identifiable {
+    let room: HousePlan.Room
+    let spot: CGPoint
+    var id: String { room.id }
+}
+
 enum HousePanel: Hashable {
     case device(String)
     case bedtime
@@ -219,7 +274,8 @@ private struct HousePin: View {
     @Environment(HubStore.self) private var hub
     let device: HousePlan.Device
     let selected: Bool
-    let showsName: Bool
+    /// Bigger, with its name under it, where there's room.
+    let wide: Bool
     let action: () -> Void
 
     var body: some View {
@@ -227,17 +283,18 @@ private struct HousePin: View {
         let color = device.k == .light || device.k == .garage ? Theme.warm : Theme.accent
         Button(action: action) {
             Image(systemName: House.symbol(hub, device))
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: wide ? 18 : 15, weight: .medium))
                 .foregroundStyle(on ? Theme.ground : Theme.heading)
-                .frame(width: 44, height: 44)
+                .frame(width: wide ? 44 : 34, height: wide ? 44 : 34)
                 .background(on ? color : Color(hex: 0x161A26).opacity(0.85), in: Circle())
                 .overlay(Circle().strokeBorder(selected ? Color.white : Color.white.opacity(0.25), lineWidth: selected ? 3 : 1))
                 .shadow(color: on ? color.opacity(0.6) : .clear, radius: 10)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .overlay(alignment: .top) {
-            if showsName || selected {
+            if wide || selected {
                 Text(device.name)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Theme.text)
@@ -421,17 +478,17 @@ struct HouseTile: View {
 
     var body: some View {
         GeometryReader { space in
-            HouseSceneView(look: House.look(hub, floor: .out), camera: camera, size: space.size)
+            HouseSceneView(look: look, camera: HouseCamera(.out, fill: SIMD2(0.96, 0.96)), size: space.size)
         }
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(label)
     }
 
-    private var camera: HouseCamera {
-        var camera = HouseCamera.home(for: .out)
-        camera.distance = 96
-        return camera
+    private var look: HouseLook {
+        var look = House.look(hub, floor: .out)
+        look.showsLawn = false
+        return look
     }
 
     private var label: String {
