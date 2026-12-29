@@ -301,6 +301,7 @@ final class HouseScene {
     /// are exported from the mockup with the plan.
     private static let surfaceSize: [String: SIMD2<Float>] = [
         "shingle": SIMD2(13, 10.5), "brick": SIMD2(7.2, 5.6), "stucco": SIMD2(9, 9),
+        "concrete": SIMD2(8, 8),
     ]
 
     /// Flat-shaded triangles, each drawn from both sides so its lighting is
