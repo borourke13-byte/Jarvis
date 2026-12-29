@@ -32,6 +32,7 @@ struct BoardView: View {
                     AlertBanner()
                     HaloBreachBanner()
                     ConnectionBanner(openSettings: openSettings)
+                    ConnectionsBanner(openSettings: openSettings)
                     if editing {
                         Text(Self.moveHint + " Drag the corner handle, or use the size menu, to resize. The minus button hides a tile. This layout is saved on this device only.")
                             .font(.subheadline)

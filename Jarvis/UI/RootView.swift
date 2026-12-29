@@ -39,6 +39,15 @@ struct RootView: View {
             .onAppear(perform: applyKeepScreenOn)
             .task { await greet() }
             .task {
+                // The Connections check: every 5 minutes while Jarvis is open,
+                // with a notification when something new needs attention.
+                try? await Task.sleep(nanoseconds: 20 * 1_000_000_000)
+                while !Task.isCancelled {
+                    await Connections.shared.run(hub)
+                    try? await Task.sleep(nanoseconds: 300 * 1_000_000_000)
+                }
+            }
+            .task {
                 // Breaking news and weather alerts pop up on the board, so
                 // they're checked all the time Jarvis is open.
                 while !Task.isCancelled {
@@ -207,6 +216,11 @@ struct JarvisTabBar: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
+                                    .overlay(alignment: .topTrailing) {
+                                        if item == .settings && !Connections.shared.problems.isEmpty {
+                                            Circle().fill(Theme.warm).frame(width: 9, height: 9).offset(x: 5, y: -3)
+                                        }
+                                    }
                                 Text(item.title).font(.caption2.weight(.semibold))
                             }
                             .foregroundStyle(tab == item ? Theme.accent : Theme.text)
