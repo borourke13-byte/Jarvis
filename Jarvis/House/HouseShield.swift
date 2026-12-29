@@ -36,13 +36,13 @@ final class HouseShield {
     private func build(_ shield: HouseLook.Shield, _ floor: HouseFloor) {
         node.childNodes.forEach { $0.removeFromParentNode() }
         let hex: UInt32 = shield == .armed ? 0x4AA8FF : 0xFF5A4A
-        let fill = Self.material(Self.color(hex), opacity: 0.035)
-        let lid = Self.material(Self.color(hex), opacity: 0.02)
-        let edge = Self.material(Self.color(hex), opacity: 0.14)
-        let up = Self.material(Self.waves(hex, Self.rising) as Any, opacity: 0.3)
+        let fill = Self.material(Self.color(hex), opacity: 0.025)
+        let lid = Self.material(Self.color(hex), opacity: 0.014)
+        let edge = Self.material(Self.color(hex), opacity: 0.11)
+        let up = Self.material(Self.waves(hex, Self.rising) as Any, opacity: 0.21)
         let circling = Self.waves(hex, Self.circling)
-        let around = Self.material(circling as Any, opacity: 0.24)
-        let back = Self.material(circling as Any, opacity: 0.18)
+        let around = Self.material(circling as Any, opacity: 0.17)
+        let back = Self.material(circling as Any, opacity: 0.12)
         Self.drift(up, x: 0, y: -1, seconds: 2)
         Self.drift(around, x: -1, y: 0, seconds: 3.2)
         Self.drift(back, x: 1, y: 0, seconds: 4)
