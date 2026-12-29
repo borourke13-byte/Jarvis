@@ -585,7 +585,7 @@ struct SecuritySummaryTile: View {
     /// The sensor bars, or a line saying why there are none.
     @ViewBuilder private var bottomRow: some View {
         if !google.isAvailable {
-            note("Sensors on iPhone", color: Theme.secondary)
+            note("Door and window sensors show on the iPhone", color: Theme.secondary)
         } else if google.sensors.isEmpty && google.link == .notConnected {
             note("Google Home signed out · Connect in Settings", color: Self.openOrange)
         } else if google.sensors.isEmpty && google.link == .needsReconnect {

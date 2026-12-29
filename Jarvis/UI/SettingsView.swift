@@ -12,6 +12,8 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            ConnectionsSection()
+
             Section {
                 TextField("Hub address", text: $address)
                     .autocorrectionDisabled()
