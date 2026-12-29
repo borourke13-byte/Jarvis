@@ -47,7 +47,10 @@ struct HouseCamera: Equatable {
 
     mutating func drag(by change: CGSize) {
         turn -= Float(change.width) * 0.007
-        tilt = min(1.5, max(0.03, tilt + Float(change.height) * 0.006))
+        // The outside can be seen from street level. A floor is only seen from
+        // above, since from the side its rooms and pins fall on one line.
+        let lowest: Float = floor == .out ? 0.05 : 0.5
+        tilt = min(1.45, max(lowest, tilt + Float(change.height) * 0.006))
     }
 
     mutating func zoom(by factor: CGFloat) {
@@ -98,12 +101,26 @@ struct HouseCamera: Equatable {
         return target + Self.direction(turn, tilt) * far * zoom
     }
 
+    /// Which ways are right, up and forward on screen. Up always leans toward
+    /// the sky, so the house can't tip over sideways. The picture and the pins
+    /// both use this, which keeps them together.
+    private static func axes(from eye: SIMD3<Float>, to target: SIMD3<Float>) -> (right: SIMD3<Float>, up: SIMD3<Float>, forward: SIMD3<Float>) {
+        let forward = simd_normalize(target - eye)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        return (right, simd_cross(right, forward), forward)
+    }
+
+    /// How the camera is turned. SceneKit's own look(at:) isn't used: it starts
+    /// from the camera's last tilt, so every drag would add a little more lean.
+    func orientation(in size: CGSize) -> simd_quatf {
+        let (right, up, forward) = Self.axes(from: eye(in: size), to: target)
+        return simd_quatf(simd_float3x3(right, up, -forward))
+    }
+
     /// Screen position from -1 to 1 each way, or nil behind the camera.
     private static func view(_ point: SIMD3<Float>, from eye: SIMD3<Float>, to target: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
         guard size.width > 0, size.height > 0 else { return nil }
-        let forward = simd_normalize(target - eye)
-        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
-        let up = simd_cross(right, forward)
+        let (right, up, forward) = axes(from: eye, to: target)
         let offset = point - eye
         let depth = simd_dot(offset, forward)
         guard depth > 1 else { return nil }
@@ -172,8 +189,12 @@ final class HouseScene {
     }
 
     func update(_ look: HouseLook, camera: HouseCamera, size: CGSize) {
+        // No easing: the pins move at once, so the picture must too.
+        SCNTransaction.begin()
+        SCNTransaction.disableActions = true
+        defer { SCNTransaction.commit() }
         cameraNode.simdPosition = camera.eye(in: size)
-        cameraNode.simdLook(at: camera.target)
+        cameraNode.simdOrientation = camera.orientation(in: size)
         guard look != shown else { return }
         shown = look
         for (floor, node) in floors { node.isHidden = floor != look.floor }

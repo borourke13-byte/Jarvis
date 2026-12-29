@@ -91,7 +91,9 @@ struct HouseScreen: View {
         let devices = plan.devices.filter { outside ? $0.isOutside : $0.f == floor }
         let projected = camera.project(devices.map { $0.position(outside: outside) }, in: size)
         var result: [PlacedDevice] = zip(devices, projected).compactMap { device, spot in
-            spot.map { PlacedDevice(device: device, spot: $0) }
+            // Once its place is off the screen, so is the pin.
+            guard let spot, CGRect(origin: .zero, size: size).contains(spot) else { return nil }
+            return PlacedDevice(device: device, home: spot, spot: spot)
         }
         let gap: CGFloat = wide ? 48 : 37
         for _ in 0..<12 {
@@ -143,8 +145,22 @@ struct HouseScreen: View {
         .allowsHitTesting(false)
     }
 
+    @ViewBuilder
     private func pins(_ plan: HousePlan, in size: CGSize, wide: Bool) -> some View {
-        ForEach(pinSpots(plan, in: size, wide: wide)) { item in
+        let items = pinSpots(plan, in: size, wide: wide)
+        // A pin that was nudged aside keeps a line to where its device is.
+        Canvas { context, _ in
+            for item in items where hypot(item.spot.x - item.home.x, item.spot.y - item.home.y) > 8 {
+                var line = Path()
+                line.move(to: item.home)
+                line.addLine(to: item.spot)
+                context.stroke(line, with: .color(.white.opacity(0.45)), lineWidth: 1.5)
+                context.fill(Path(ellipseIn: CGRect(x: item.home.x - 3, y: item.home.y - 3, width: 6, height: 6)), with: .color(.white.opacity(0.8)))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        ForEach(items) { item in
             let device = item.device
             let hidden = floor == .out && device.isAtBack == (cos(camera.turn) > 0)
             HousePin(device: device, selected: panel == .device(device.id), wide: wide) { tap(device) }
@@ -167,6 +183,15 @@ struct HouseScreen: View {
     private func overlays(_ plan: HousePlan, wide: Bool) -> some View {
         VStack(spacing: 12) {
             chips
+            if camera != HouseCamera(floor, narrow: !wide) {
+                HStack {
+                    Spacer(minLength: 0)
+                    RoundButton(symbol: "arrow.counterclockwise", label: "Reset the view", size: 44) {
+                        camera = HouseCamera(floor, narrow: !wide)
+                    }
+                    .help("Reset the view")
+                }
+            }
             Spacer(minLength: 0)
             if let panel {
                 HStack {
@@ -254,6 +279,8 @@ struct HouseScreen: View {
 
 private struct PlacedDevice: Identifiable {
     let device: HousePlan.Device
+    /// Where the device really is, and where its pin was nudged to.
+    let home: CGPoint
     var spot: CGPoint
     var id: String { device.id }
 }
