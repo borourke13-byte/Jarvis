@@ -119,7 +119,7 @@ enum Sprinklers {
     static func readingName(_ entity: HubEntity) -> String {
         var name = shortName(entity)
         for prefix in ["Controller "] where name.hasPrefix(prefix) { name = String(name.dropFirst(prefix.count)) }
-        let fixes = ["Rainsensor": "Rain sensor", "Raindelay": "Rain delay"]
+        let fixes = ["Rainsensor": "Rain Sensor", "Raindelay": "Rain Delay", "Rain delay": "Rain Delay", "Rain sensor": "Rain Sensor"]
         return fixes[name] ?? name
     }
 
