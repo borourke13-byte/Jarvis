@@ -16,7 +16,7 @@ struct HousePlan: Decodable {
         /// "doorShut", "doorOpen", "firstWindows", "upWindows", or empty.
         let role: String
         let color: String
-        /// "shingle", "brick" or "stucco", or empty for a plain color.
+        /// "shingle", "brick", "stucco" or "glow", or empty for a plain color.
         let surface: String
         let opacity: Double
         let shadow: Bool

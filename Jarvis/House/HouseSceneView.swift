@@ -330,6 +330,8 @@ final class HouseScene {
             material.diffuse.mipFilter = .linear
             material.diffuse.maxAnisotropy = 8
         }
+        // The garage lanterns' bulbs, which look warm whatever the light.
+        if part.surface == "glow" { material.lightingModel = .constant }
         if part.opacity < 1 {
             material.transparency = CGFloat(part.opacity)
             material.writesToDepthBuffer = false
