@@ -250,7 +250,7 @@ final class HouseScene {
             ambient.color = Self.blend(0x9FB4FF, 0xDFEAFF, sky.day)
             ambient.intensity = CGFloat((260 + 260 * sky.day) * (1 + (sky.skylight - 1) * sky.day))
             if sky.up > 0 {
-                toLight = sky.toSun * 95
+                toLight = sky.toSun
                 sun.color = Self.blend(0xFF9A55, 0xFFF0DC, sky.white)
                 sun.intensity = CGFloat(1050 * sky.up * sky.sunshine)
             } else {
@@ -267,7 +267,9 @@ final class HouseScene {
             sun.intensity = 520
             sun.shadowRadius = 3
         }
-        sunNode.simdPosition = toLight
+        // The floors keep an even light, with no shadows across the rooms.
+        sun.castsShadow = sky != nil
+        sunNode.simdPosition = simd_normalize(toLight) * 130
         sunNode.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
     }
 
@@ -278,9 +280,17 @@ final class HouseScene {
         scene.rootNode.addChildNode(ambientNode)
 
         sun.type = .directional
-        sun.castsShadow = true
         sun.shadowMapSize = CGSize(width: 2048, height: 2048)
         sun.shadowSampleCount = 8
+        // The shadow map is set by hand to hold the whole lawn. The camera
+        // stands 130 to 250 feet off, and by default SceneKit draws no
+        // shadows that far from it.
+        sun.shadowColor = Self.color(0x000000)
+        sun.maximumShadowDistance = 1000
+        sun.automaticallyAdjustsShadowProjection = false
+        sun.orthographicScale = 64
+        sun.zNear = 1
+        sun.zFar = 260
         sunNode.light = sun
         scene.rootNode.addChildNode(sunNode)
         lighten(nil)
