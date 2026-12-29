@@ -480,6 +480,9 @@ struct HouseTile: View {
         GeometryReader { space in
             HouseSceneView(look: look, camera: HouseCamera(.out, fill: SIMD2(0.96, 0.96)), size: space.size)
         }
+        // The picture runs under the tile's heading and out to its edges, so
+        // the house is as large as the tile allows.
+        .padding(EdgeInsets(top: -30, leading: -18, bottom: -14, trailing: -18))
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel(label)

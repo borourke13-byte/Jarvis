@@ -39,8 +39,9 @@ struct BoardTile: View {
             tileContent
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 // The Security tile's lock glows past its edge; the tile's own
-                // rounded clip below still keeps it inside the tile.
-                .clipped(if: area != .security)
+                // rounded clip below still keeps it inside the tile. The
+                // House picture also runs to the tile's edges.
+                .clipped(if: area != .security && area != .house)
         }
         .padding(18)
         // Exactly the space the board gives it: content that doesn't fit is
