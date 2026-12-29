@@ -178,6 +178,7 @@ final class HouseScene {
     private let sun = SCNLight()
     private let sunNode = SCNNode()
     private let shield = HouseShield()
+    private let weather = HouseWeather()
 
     private static let lampCount = 6
 
@@ -191,6 +192,7 @@ final class HouseScene {
         scene.rootNode.addChildNode(cameraNode)
         addLights()
         scene.rootNode.addChildNode(shield.node)
+        scene.rootNode.addChildNode(weather.node)
         guard let plan = HousePlan.shared else { return }
         for floor in HouseFloor.allCases {
             let node = SCNNode()
@@ -203,6 +205,9 @@ final class HouseScene {
             let node = SCNNode(geometry: Self.geometry(part))
             node.castsShadow = part.shadow
             floors[floor]?.addChildNode(node)
+            if floor == .out, let most = Self.snowiest(part), let material = node.geometry?.firstMaterial {
+                weather.cover(material, most: most)
+            }
             let role = part.color == "35503a" ? "lawn" : part.role
             if !role.isEmpty { roles[role, default: []].append(node) }
         }
@@ -217,17 +222,45 @@ final class HouseScene {
         }
     }
 
-    func update(_ look: HouseLook, camera: HouseCamera, size: CGSize) {
+    /// How white a surface gets when it snows, or nil if snow doesn't lie on it.
+    private static func snowiest(_ part: HousePlan.Part) -> Float? {
+        switch part.surface {
+        case "shingle": return 0.86
+        case "concrete": return 0.6
+        case "flag", "block": return 0.8
+        case "brick": return 0.9
+        default: return ["35503a", "b9ad99"].contains(part.color) ? 0.95 : nil
+        }
+    }
+
+    /// Fog thickens with distance, measured from the camera, so it's set again
+    /// whenever the camera moves.
+    private func haze(_ sky: HouseSky?, distance: Float) {
+        guard let sky, sky.falling.fog else {
+            scene.fogEndDistance = 0
+            return
+        }
+        scene.fogColor = Self.blend(0x2A3442, 0xB4BEC8, sky.day)
+        scene.fogDensityExponent = 1
+        scene.fogStartDistance = CGFloat(max(1, distance - 75))
+        scene.fogEndDistance = CGFloat(distance + 50)
+    }
+
+    func update(_ look: HouseLook, camera: HouseCamera, size: CGSize, moves: Bool) {
         // No easing: the pins move at once, so the picture must too.
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         defer { SCNTransaction.commit() }
-        cameraNode.simdPosition = camera.eye(in: size)
+        let eye = camera.eye(in: size)
+        cameraNode.simdPosition = eye
         cameraNode.simdOrientation = camera.orientation(in: size)
+        let sky = look.floor == .out ? look.sky : nil
+        haze(sky, distance: simd_length(eye - camera.target))
+        weather.show(sky?.falling ?? HouseWeather.Kind(nil), moves: moves, fogColor: Self.blend(0x3A4654, 0xD0D8E0, sky?.day ?? 1))
         guard look != shown else { return }
         shown = look
         for (floor, node) in floors { node.isHidden = floor != look.floor }
-        lighten(look.floor == .out ? look.sky : nil)
+        lighten(sky)
         shield.show(look.shield, around: look.floor)
         roles["doorShut"]?.forEach { $0.isHidden = look.garageOpen }
         roles["doorOpen"]?.forEach { $0.isHidden = !look.garageOpen }
@@ -424,7 +457,7 @@ struct HouseSceneView {
     let look: HouseLook
     let camera: HouseCamera
     let size: CGSize
-    /// Whether the alarm's walls move. Off for people who reduce motion.
+    /// Whether the alarm's walls and the weather move. Off for people who reduce motion.
     var moves = false
     /// Nil makes the picture ignore the pointer, as on the board tile.
     var onDrag: ((CGSize) -> Void)?
@@ -442,10 +475,11 @@ struct HouseSceneView {
         view.preferredFramesPerSecond = 30
     }
 
-    /// Draws all the time only while the alarm's walls are moving.
+    /// Draws all the time only while the alarm's walls or the weather are moving.
     @MainActor
     fileprivate func animate(_ view: SCNView) {
-        let moving = moves && look.shield != nil
+        let weather = look.floor == .out && look.sky?.falling.isClear == false
+        let moving = moves && (look.shield != nil || weather)
         guard view.rendersContinuously != moving else { return }
         view.rendersContinuously = moving
         view.isPlaying = moving
@@ -467,7 +501,7 @@ extension HouseSceneView: NSViewRepresentable {
     func updateNSView(_ view: HouseNSView, context: Context) {
         view.onDrag = onDrag
         view.onZoom = onZoom
-        context.coordinator.update(look, camera: camera, size: size)
+        context.coordinator.update(look, camera: camera, size: size, moves: moves)
         animate(view)
         view.needsDisplay = true
     }
@@ -510,7 +544,7 @@ extension HouseSceneView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
-        context.coordinator.update(look, camera: camera, size: size)
+        context.coordinator.update(look, camera: camera, size: size, moves: moves)
         animate(view)
         view.setNeedsDisplay()
     }

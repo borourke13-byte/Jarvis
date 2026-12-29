@@ -11,6 +11,8 @@ struct HouseSky: Equatable {
     /// to a clear day. Clouds dim the first and even out the second.
     let sunshine: Double
     let skylight: Double
+    /// The rain, snow or fog to draw.
+    let falling: HouseWeather.Kind
 
     /// Which way the front door faces, in degrees from north. Due west, read
     /// from the county's aerial photo.
@@ -22,6 +24,7 @@ struct HouseSky: Equatable {
         // Rounded, so the picture isn't redrawn for changes nobody can see.
         self.azimuth = (azimuth * 2).rounded() / 2
         self.elevation = (elevation * 4).rounded() / 4
+        falling = HouseWeather.Kind(weather)
         switch weather ?? "" {
         case "partlycloudy", "windy-variant": (sunshine, skylight) = (0.6, 1.1)
         case "cloudy": (sunshine, skylight) = (0.07, 1.25)
