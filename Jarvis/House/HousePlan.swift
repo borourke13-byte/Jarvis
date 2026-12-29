@@ -39,6 +39,8 @@ struct HousePlan: Decodable {
     struct Device: Decodable, Identifiable {
         enum Kind: String, Decodable {
             case light, tv, speaker, thermo, camera, bell, garage, vac, litter, car
+            /// Added 2026-12-29. "sensor" is the ecobee's room sensor, "base" the Fi collar's.
+            case printer, sprinkler, sensor, base
         }
 
         let id: String

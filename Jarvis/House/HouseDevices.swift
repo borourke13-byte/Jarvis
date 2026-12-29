@@ -9,6 +9,7 @@ enum House {
         "kitchen1": "switch.kitchen_kitchen_plug_1",
         "kitchen2": "switch.kitchen_kitchen_cabinet_2",
         "kitchen3": "switch.kitchen_kitchen_plug_3",
+        "lrplug1": "switch.living_room_living_room_plug_1",
         "tree": "switch.living_room_christmas_tree_plug",
         "lrtv": "media_player.living_room_tv_living_room",
         "sonos": "media_player.living_room_living_room",
@@ -19,7 +20,20 @@ enum House {
         "camin": "camera.living_room_living_room_camera",
         "camout": "camera.backyard_backyard_camera",
         "keypad": "camera.garage_garage_keypad_camera",
+        "printer": printerId,
+        "brsensor": "sensor.bedroom_bedroom_temperature",
+        "fibase": "sensor.kitchen_fb36c346104",
     ]
+
+    private static let printerId = "sensor.office_hp_envy_inspire_7900_series"
+
+    /// How full each ink cartridge is, for the printer's panel.
+    static func ink(_ hub: HubStore) -> [(name: String, level: String)] {
+        [("Black ink", "_black_cartridge"), ("Color ink", "_tri_color_cartridge")].compactMap { name, ending in
+            guard let entity = hub.entities[printerId + ending], !entity.isOffline, let level = Double(entity.state) else { return nil }
+            return (name, "\(Int(level.rounded()))%")
+        }
+    }
 
     static func entity(_ hub: HubStore, _ device: HousePlan.Device) -> HubEntity? {
         if let id = ids[device.id] { return hub.entities[id] }
@@ -28,6 +42,7 @@ enum House {
         case .garage: return Garage.doors(hub).first
         case .vac: return Vacuum.device(hub)
         case .litter: return Pets.litterRobot(hub)
+        case .sprinkler: return Sprinklers.zones(hub).first
         case .car:
             let platform = device.id == "gle" ? "mbapi2020" : "uconnect"
             return Cars.vehicles(hub).first { Cars.platform(hub, $0) == platform }
@@ -51,6 +66,8 @@ enum House {
         case .tv, .speaker: return MediaText.isActive(entity)
         case .garage: return entity.state != "closed"
         case .vac: return Vacuum.isCleaning(hub, entity)
+        case .sprinkler: return Sprinklers.zones(hub).contains { $0.state == "on" }
+        case .printer: return entity.state == "printing"
         default: return false
         }
     }
@@ -60,6 +77,9 @@ enum House {
         // A car's own entity can be quiet while its other readings are fine.
         if device.k == .car {
             return Cars.whereabouts(hub, entity) ?? Cars.noLocation
+        }
+        if device.k == .sprinkler, WinterLock.isOn(hub) {
+            return entity.isOffline ? "Winterized, controller not reporting" : "Winterized"
         }
         if entity.isOffline { return "Not reporting" }
         switch device.k {
@@ -72,6 +92,14 @@ enum House {
         case .litter: return Pets.robotStatusText(hub, entity)
         case .camera, .bell: return "Ready"
         case .car: return ""
+        case .sprinkler:
+            let running = Sprinklers.zones(hub).filter { $0.state == "on" }.map(Sprinklers.shortName)
+            return running.isEmpty ? "All zones off" : "Watering: \(running.joined(separator: ", "))"
+        case .printer, .base: return entity.state.capitalized
+        case .sensor:
+            let someone = hub.entities["binary_sensor.bedroom_bedroom_occupancy"].flatMap { $0.isOffline ? nil : $0.state == "on" }
+            let note = someone.map { $0 ? ", someone's there" : ", nobody there" } ?? ""
+            return formatTemperature(Double(entity.state)) + note
         }
     }
 
@@ -87,18 +115,24 @@ enum House {
         case .vac: return Area.vacuum.symbol
         case .litter: return "pawprint.fill"
         case .car: return "car.fill"
+        case .printer: return "printer.fill"
+        case .sprinkler: return "sprinkler.and.droplets.fill"
+        case .sensor: return "sensor.fill"
+        case .base: return "dot.radiowaves.left.and.right"
         }
     }
 
-    /// The screen that has everything about a device.
-    static func area(_ device: HousePlan.Device) -> Area {
+    /// The screen that has everything about a device, if there is one.
+    static func area(_ device: HousePlan.Device) -> Area? {
         switch device.k {
         case .light: return .lights
         case .tv, .speaker: return .media
-        case .thermo: return .climate
+        case .thermo, .sensor: return .climate
         case .garage, .car: return .cars
         case .vac: return .vacuum
-        case .litter: return .pets
+        case .litter, .base: return .pets
+        case .sprinkler: return .sprinklers
+        case .printer: return nil
         case .camera, .bell: return device.id == "keypad" ? .cars : .cameras
         }
     }

@@ -433,12 +433,20 @@ private struct HousePanelView: View {
                 GarageDoorControl(door: entity, compact: true)
             case .camera, .bell:
                 video(entity)
-            case .vac, .litter, .car:
+            case .printer:
+                ForEach(House.ink(hub), id: \.name) { ink in
+                    HStack {
+                        Text(ink.name).foregroundStyle(Theme.text)
+                        Spacer(minLength: 8)
+                        Text(ink.level).foregroundStyle(Theme.secondary)
+                    }
+                    .font(.subheadline)
+                }
+            case .vac, .litter, .car, .sprinkler, .sensor, .base:
                 EmptyView()
             }
         }
-        if device.k != .light && device.k != .tv && device.k != .speaker {
-            let area = House.area(device)
+        if device.k != .light && device.k != .tv && device.k != .speaker, let area = House.area(device) {
             wideButton("Open \(area.title)", filled: false) { open(area) }
         }
     }
