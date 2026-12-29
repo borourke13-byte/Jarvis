@@ -82,6 +82,7 @@ struct BoardTile: View {
     @ViewBuilder
     private var tileContent: some View {
         switch area {
+        case .house: HouseTile()
         case .climate: ClimateTile()
         case .security: SecurityTile()
         case .lights: LightsTile()
@@ -135,6 +136,14 @@ enum TileStatus {
 
     static func text(_ area: Area, _ hub: HubStore) -> String? {
         switch area {
+        case .house:
+            guard hub.hasLoaded else { return nil }
+            let on = House.thingsOn(hub).count
+            let lights = on == 0 ? "All off" : "\(on) on"
+            // The picture can only draw the door open or shut, so anything
+            // other than closed is also said in words.
+            guard let door = Garage.doors(hub).first, door.state != "closed" else { return lights }
+            return lights + (door.isOffline ? " · garage not reporting" : " · garage \(door.state)")
         case .climate:
             guard let thermostat = hub.list("climate").first else { return nil }
             switch thermostat["hvac_action"]?.string {

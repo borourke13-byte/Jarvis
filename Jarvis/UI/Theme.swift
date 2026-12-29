@@ -34,14 +34,16 @@ extension Color {
     }
 }
 
-/// The twelve areas of the board, in the order of the approved iPad layout.
+/// The areas of the board, in the order of the approved iPad layout, with
+/// the 3D house (2026-12-28) first.
 enum Area: String, CaseIterable, Identifiable, Hashable {
-    case climate, security, lights, weather, cameras, media, sprinklers, calendar, cars, family, vacuum, pets
+    case house, climate, security, lights, weather, cameras, media, sprinklers, calendar, cars, family, vacuum, pets
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .house: return "House"
         case .climate: return "Climate"
         case .security: return "Security"
         case .lights: return "Lights and switches"
@@ -70,6 +72,7 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
+        case .house: return "house"
         case .climate: return "thermometer.medium"
         case .security: return "shield.lefthalf.filled"
         case .lights: return "lightbulb"
@@ -89,10 +92,10 @@ enum Area: String, CaseIterable, Identifiable, Hashable {
         }
     }
 
-    /// Lights and cameras get double-width tiles, per the design.
+    /// Lights, cameras and the house get double-width tiles, per the design.
     var span: Int {
         switch self {
-        case .lights, .cameras: return 2
+        case .lights, .cameras, .house: return 2
         default: return 1
         }
     }
