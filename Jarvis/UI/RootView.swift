@@ -7,6 +7,7 @@ struct RootView: View {
     @AppStorage("greetingName") private var greetingName = ""
     @AppStorage("speakGreeting") private var speakGreeting = true
     @AppStorage("sayNameAs") private var sayNameAs = ""
+    @AppStorage(HomeStyle.key) private var homeStyle = HomeStyle.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if os(macOS)
@@ -28,12 +29,13 @@ struct RootView: View {
                 // Someone pressed the doorbell: go to its live view. iOS can't
                 // bring Jarvis forward from the background, so only while open.
                 guard ring != nil else { return }
+                // House view turns to the door and shows the video there.
                 #if os(macOS)
-                selection = .area(.cameras)
+                selection = homeStyle == .house ? .board : .area(.cameras)
                 #else
                 guard scenePhase == .active else { return }
                 sheetArea = nil
-                tab = .cameras
+                tab = homeStyle == .house ? .home : .cameras
                 #endif
             }
             .onAppear(perform: applyKeepScreenOn)
@@ -78,8 +80,8 @@ struct RootView: View {
         #if os(macOS)
         NavigationSplitView {
             List(selection: $selection) {
-                Label("Board", systemImage: "square.grid.2x2").tag(SidebarItem.board)
-                Section("Home") {
+                Label("Home", systemImage: "house.fill").tag(SidebarItem.board)
+                Section("Screens") {
                     ForEach(Area.allCases) { area in
                         Label(area.title, systemImage: area.symbol).tag(SidebarItem.area(area))
                     }
@@ -91,7 +93,7 @@ struct RootView: View {
                 Group {
                     switch selection ?? .board {
                     case .board:
-                        BoardView(open: { selection = .area($0) }, openSettings: nil)
+                        HomeView(open: { selection = .area($0) }, openSettings: nil)
                     case .area(let area):
                         AreaScreen(area: area)
                     }
@@ -109,7 +111,7 @@ struct RootView: View {
             Group {
                 switch tab {
                 case .home:
-                    BoardView(open: { sheetArea = $0 }, openSettings: { tab = .settings })
+                    HomeView(open: { sheetArea = $0 }, openSettings: { tab = .settings })
                 case .cameras:
                     tabPage(.cameras)
                 case .family:

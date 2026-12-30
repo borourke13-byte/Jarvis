@@ -26,14 +26,147 @@ struct HouseLook: Equatable {
     var showsLawn = true
 }
 
-/// A camera that circles the house. The same math places the device pins, so
-/// they always sit where the picture shows them.
+/// Where the camera stands and what it looks at. The same math places the
+/// device pins and reads taps, so they always match the picture.
+struct HousePose: Equatable {
+    var eye: SIMD3<Float>
+    var target: SIMD3<Float>
+
+    static let fieldOfView: Float = 32
+
+    var distance: Float { simd_length(eye - target) }
+
+    /// Which ways are right, up and forward on screen. Up always leans toward
+    /// the sky, so the house can't tip over sideways.
+    var axes: (right: SIMD3<Float>, up: SIMD3<Float>, forward: SIMD3<Float>) {
+        let forward = simd_normalize(target - eye)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        return (right, simd_cross(right, forward), forward)
+    }
+
+    /// How the camera is turned. SceneKit's own look(at:) isn't used: it starts
+    /// from the camera's last tilt, so every drag would add a little more lean.
+    var orientation: simd_quatf {
+        let (right, up, forward) = axes
+        return simd_quatf(simd_float3x3(right, up, -forward))
+    }
+
+    /// Screen position from -1 to 1 each way, or nil behind the camera.
+    func view(_ point: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let (right, up, forward) = axes
+        let offset = point - eye
+        let depth = simd_dot(offset, forward)
+        guard depth > 1 else { return nil }
+        let half = tan(Self.fieldOfView * .pi / 360) * depth
+        let aspect = Float(size.width / size.height)
+        return SIMD2(simd_dot(offset, right) / (half * aspect), simd_dot(offset, up) / half)
+    }
+
+    /// Where points of the house land on screen.
+    func project(_ points: [SIMD3<Float>], in size: CGSize) -> [CGPoint?] {
+        points.map { point in
+            view(point, size: size).map {
+                CGPoint(x: CGFloat(($0.x + 1) / 2) * size.width, y: CGFloat((1 - $0.y) / 2) * size.height)
+            }
+        }
+    }
+
+    /// The way a point on the screen looks out into the scene.
+    private func ray(_ point: CGPoint, in size: CGSize) -> SIMD3<Float>? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let (right, up, forward) = axes
+        let half = tan(Self.fieldOfView * .pi / 360)
+        let x = Float(point.x / size.width * 2 - 1) * half * Float(size.width / size.height)
+        let y = Float(1 - point.y / size.height * 2) * half
+        return simd_normalize(forward + right * x + up * y)
+    }
+
+    /// The spot on a floor, in the plan's feet, under a point on the screen.
+    func floorSpot(_ point: CGPoint, in size: CGSize) -> (x: Double, y: Double)? {
+        guard let ray = ray(point, in: size), ray.y < -0.001 else { return nil }
+        let hit = eye + ray * ((0.2 - eye.y) / ray.y)
+        return (Double(hit.x) + 25, Double(hit.z) + 24)
+    }
+
+    /// The part of the outside under a point on the screen, or nil for the yard.
+    func outsidePart(_ point: CGPoint, in size: CGSize) -> HousePart? {
+        guard let ray = ray(point, in: size) else { return nil }
+        // The house as two plain boxes: the garage wing and the main part.
+        let wing = Self.entry(eye, ray, from: HousePlan.point(0, 0, height: 0), to: HousePlan.point(22, 44, height: 15))
+        let main = Self.entry(eye, ray, from: HousePlan.point(22, 4, height: 0), to: HousePlan.point(50, 40, height: 25))
+        if let wing, wing < main ?? .infinity {
+            let hit = eye + ray * wing
+            return hit.z > 19.5 && hit.y < 10 ? .garageDoor : .firstFloor
+        }
+        guard let main else { return nil }
+        return (eye + ray * main).y > 11 ? .upstairs : .firstFloor
+    }
+
+    /// How far along a ray it enters a box, or nil if it misses.
+    private static func entry(_ eye: SIMD3<Float>, _ ray: SIMD3<Float>, from low: SIMD3<Float>, to high: SIMD3<Float>) -> Float? {
+        var near: Float = 0, far = Float.infinity
+        for axis in 0..<3 {
+            guard abs(ray[axis]) > 0.00001 else {
+                if eye[axis] < low[axis] || eye[axis] > high[axis] { return nil }
+                continue
+            }
+            let a = (low[axis] - eye[axis]) / ray[axis], b = (high[axis] - eye[axis]) / ray[axis]
+            near = max(near, min(a, b))
+            far = min(far, max(a, b))
+        }
+        return near <= far ? near : nil
+    }
+}
+
+enum HousePart { case upstairs, firstFloor, garageDoor }
+
+/// Lets a move of the camera play out smoothly, with the pins along for it:
+/// SwiftUI draws the content once for each step on the way.
+struct HouseStage<Content: View>: View, Animatable {
+    var pose: HousePose
+    @ViewBuilder let content: (HousePose) -> Content
+
+    var animatableData: HouseMotion {
+        get { HouseMotion(eye: pose.eye, target: pose.target) }
+        set { pose = HousePose(eye: newValue.eye, target: newValue.target) }
+    }
+
+    var body: some View { ZStack { content(pose) } }
+}
+
+struct HouseMotion: VectorArithmetic {
+    var eye: SIMD3<Float>
+    var target: SIMD3<Float>
+
+    static var zero: HouseMotion { HouseMotion(eye: .zero, target: .zero) }
+    static func + (a: HouseMotion, b: HouseMotion) -> HouseMotion { HouseMotion(eye: a.eye + b.eye, target: a.target + b.target) }
+    static func - (a: HouseMotion, b: HouseMotion) -> HouseMotion { HouseMotion(eye: a.eye - b.eye, target: a.target - b.target) }
+    mutating func scale(by factor: Double) {
+        eye *= Float(factor)
+        target *= Float(factor)
+    }
+    var magnitudeSquared: Double { Double(simd_length_squared(eye) + simd_length_squared(target)) }
+}
+
+/// A camera that circles the house, one floor, one room, or a spot outside.
 struct HouseCamera: Equatable {
+    /// The part of the house to show, in the plan's feet.
+    struct Box: Equatable {
+        var x: ClosedRange<Double>
+        var y: ClosedRange<Double>
+        var top: Double
+    }
+
     let floor: HouseFloor
     /// How much of the view the house may fill, from 0 to 1 each way.
-    let fill: SIMD2<Float>
+    private var fill: SIMD2<Float>
+    /// How far the house sits from the middle of the view, from -1 to 1 each way.
+    private var shift = SIMD2<Float>(0, 0)
     /// Fit the alarm's box in the view, not just the house.
     var fitsShield: Bool
+    /// Nil shows the whole floor.
+    private let box: Box?
     private let homeTurn: Float
     private let homeTilt: Float
     private(set) var turn: Float
@@ -41,18 +174,33 @@ struct HouseCamera: Equatable {
     /// 1 is the distance where the whole floor just fits.
     private(set) var zoom: Float = 1
 
-    static let fieldOfView: Float = 32
-
     /// The starting view of a floor. A tall, narrow screen looks from higher
     /// up, so the rooms use more of its height.
     init(_ floor: HouseFloor, narrow: Bool = false, fill: SIMD2<Float> = SIMD2(0.9, 0.7), fitsShield: Bool = false) {
+        self.init(floor, box: nil, turn: floor == .out ? -0.5 : -0.12, tilt: floor == .out ? 0.24 : (narrow ? 1.2 : 0.95),
+                  fill: fill, fitsShield: fitsShield)
+    }
+
+    /// Moved in on one room.
+    init(room: HousePlan.Room, narrow: Bool) {
+        // A closet still gets some of what's around it.
+        let extraX = max(0, 11 - room.w) / 2, extraY = max(0, 11 - room.d) / 2
+        let box = Box(x: (room.x - extraX)...(room.x + room.w + extraX), y: (room.y - extraY)...(room.y + room.d + extraY), top: 4)
+        self.init(room.f, box: box, turn: -0.12, tilt: narrow ? 1.15 : 0.98)
+    }
+
+    static let frontDoor = HouseCamera(.out, box: Box(x: 27...46, y: 38...44, top: 10), turn: 0.12, tilt: 0.1)
+    static let garageDoor = HouseCamera(.out, box: Box(x: -2...24, y: 42...46, top: 14), turn: -0.12, tilt: 0.16)
+
+    private init(_ floor: HouseFloor, box: Box?, turn: Float, tilt: Float, fill: SIMD2<Float> = SIMD2(0.9, 0.7), fitsShield: Bool = false) {
         self.floor = floor
-        self.fitsShield = fitsShield
+        self.box = box
         self.fill = fill
-        homeTurn = floor == .out ? -0.5 : -0.12
-        homeTilt = floor == .out ? 0.24 : (narrow ? 1.2 : 0.95)
-        turn = homeTurn
-        tilt = homeTilt
+        self.fitsShield = fitsShield
+        homeTurn = turn
+        homeTilt = tilt
+        self.turn = turn
+        self.tilt = tilt
     }
 
     mutating func drag(by change: CGSize) {
@@ -67,7 +215,16 @@ struct HouseCamera: Equatable {
         zoom = min(2.2, max(0.35, zoom * Float(factor)))
     }
 
-    /// The corners of the box that holds this floor.
+    /// Keeps the house in the part of the view that nothing covers.
+    mutating func keepClear(_ edges: EdgeInsets, in size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let width = max(0.3, 1 - (edges.leading + edges.trailing) / size.width)
+        let height = max(0.3, 1 - (edges.top + edges.bottom) / size.height)
+        fill = SIMD2(Float(width), Float(height)) * 0.94
+        shift = SIMD2(Float((edges.leading - edges.trailing) / size.width), Float((edges.bottom - edges.top) / size.height))
+    }
+
+    /// The corners of the box to fit in the view.
     private var corners: [SIMD3<Float>] {
         var (x, y, top): (ClosedRange<Double>, ClosedRange<Double>, Double)
         switch floor {
@@ -76,7 +233,11 @@ struct HouseCamera: Equatable {
         case .first: (x, y, top) = (0...50, 0...44, 4)
         case .base: (x, y, top) = (0...50, 0...38, 4)
         }
-        if fitsShield { (x, y, top) = HouseShield.box(floor) }
+        if let box {
+            (x, y, top) = (box.x, box.y, box.top)
+        } else if fitsShield {
+            (x, y, top) = HouseShield.box(floor)
+        }
         return [x.lowerBound, x.upperBound].flatMap { px in
             [y.lowerBound, y.upperBound].flatMap { py in
                 [0, top].map { HousePlan.point(px, py, height: $0) }
@@ -84,23 +245,11 @@ struct HouseCamera: Equatable {
         }
     }
 
-    /// The middle of this floor, which the camera circles.
-    private var middle: SIMD3<Float> {
-        let corners = self.corners
-        return (corners[0] + corners[corners.count - 1]) / 2
-    }
-
     /// How far round to the back the outside view is, from 0 to 1.
     private var behind: Float {
-        guard floor == .out else { return 0 }
+        guard floor == .out, box == nil else { return 0 }
         let part = min(max((-cos(turn) - 0.1) / 0.8, 0), 1)
         return part * part * (3 - 2 * part)
-    }
-
-    /// What the camera looks at. From behind it's a little lower and farther
-    /// back, so the patio is in the picture.
-    var target: SIMD3<Float> {
-        middle + SIMD3<Float>(0, -5, -11) * behind
     }
 
     private static func direction(_ turn: Float, _ tilt: Float) -> SIMD3<Float> {
@@ -109,58 +258,32 @@ struct HouseCamera: Equatable {
 
     /// Where the camera is. Turning the house keeps the distance steady: it's
     /// worked out from the starting view.
-    func eye(in size: CGSize) -> SIMD3<Float> {
-        let middle = self.middle
-        let home = Self.direction(homeTurn, homeTilt)
+    func pose(in size: CGSize) -> HousePose {
         let corners = self.corners
-        var near: Float = 30, far: Float = 700
+        let middle = (corners[0] + corners[corners.count - 1]) / 2
+        let home = Self.direction(homeTurn, homeTilt)
+        var near: Float = box == nil ? 30 : 12, far: Float = 700
         for _ in 0..<14 {
             let distance = (near + far) / 2
+            let pose = HousePose(eye: middle + home * distance, target: middle)
             let fits = corners.allSatisfy { corner in
-                guard let spot = Self.view(corner, from: middle + home * distance, to: middle, size: size) else { return false }
+                guard let spot = pose.view(corner, size: size) else { return false }
                 return abs(spot.x) <= fill.x && abs(spot.y) <= fill.y
             }
             if fits { far = distance } else { near = distance }
         }
-        return target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind)
-    }
-
-    /// Which ways are right, up and forward on screen. Up always leans toward
-    /// the sky, so the house can't tip over sideways. The picture and the pins
-    /// both use this, which keeps them together.
-    private static func axes(from eye: SIMD3<Float>, to target: SIMD3<Float>) -> (right: SIMD3<Float>, up: SIMD3<Float>, forward: SIMD3<Float>) {
-        let forward = simd_normalize(target - eye)
-        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
-        return (right, simd_cross(right, forward), forward)
-    }
-
-    /// How the camera is turned. SceneKit's own look(at:) isn't used: it starts
-    /// from the camera's last tilt, so every drag would add a little more lean.
-    func orientation(in size: CGSize) -> simd_quatf {
-        let (right, up, forward) = Self.axes(from: eye(in: size), to: target)
-        return simd_quatf(simd_float3x3(right, up, -forward))
-    }
-
-    /// Screen position from -1 to 1 each way, or nil behind the camera.
-    private static func view(_ point: SIMD3<Float>, from eye: SIMD3<Float>, to target: SIMD3<Float>, size: CGSize) -> SIMD2<Float>? {
-        guard size.width > 0, size.height > 0 else { return nil }
-        let (right, up, forward) = axes(from: eye, to: target)
-        let offset = point - eye
-        let depth = simd_dot(offset, forward)
-        guard depth > 1 else { return nil }
-        let half = tan(fieldOfView * .pi / 360) * depth
-        let aspect = Float(size.width / size.height)
-        return SIMD2(simd_dot(offset, right) / (half * aspect), simd_dot(offset, up) / half)
-    }
-
-    /// Where points of the house land on screen.
-    func project(_ points: [SIMD3<Float>], in size: CGSize) -> [CGPoint?] {
-        let eye = self.eye(in: size), target = self.target
-        return points.map { point in
-            Self.view(point, from: eye, to: target, size: size).map {
-                CGPoint(x: CGFloat(($0.x + 1) / 2) * size.width, y: CGFloat((1 - $0.y) / 2) * size.height)
-            }
-        }
+        // From behind it looks a little lower and farther back, so the patio
+        // is in the picture.
+        let target = middle + SIMD3<Float>(0, -5, -11) * behind
+        var pose = HousePose(eye: target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind), target: target)
+        guard size.width > 0, size.height > 0 else { return pose }
+        // Stepping the camera aside moves the house the other way.
+        let half = tan(HousePose.fieldOfView * .pi / 360) * pose.distance
+        let (right, up, _) = pose.axes
+        let step = right * (shift.x * half * Float(size.width / size.height)) + up * (shift.y * half)
+        pose.eye -= step
+        pose.target -= step
+        return pose
     }
 }
 
@@ -184,7 +307,7 @@ final class HouseScene {
 
     init() {
         let camera = SCNCamera()
-        camera.fieldOfView = CGFloat(HouseCamera.fieldOfView)
+        camera.fieldOfView = CGFloat(HousePose.fieldOfView)
         camera.projectionDirection = .vertical
         camera.zNear = 1
         camera.zFar = 800
@@ -246,16 +369,15 @@ final class HouseScene {
         scene.fogEndDistance = CGFloat(distance + 50)
     }
 
-    func update(_ look: HouseLook, camera: HouseCamera, size: CGSize, moves: Bool) {
+    func update(_ look: HouseLook, pose: HousePose, moves: Bool) {
         // No easing: the pins move at once, so the picture must too.
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         defer { SCNTransaction.commit() }
-        let eye = camera.eye(in: size)
-        cameraNode.simdPosition = eye
-        cameraNode.simdOrientation = camera.orientation(in: size)
+        cameraNode.simdPosition = pose.eye
+        cameraNode.simdOrientation = pose.orientation
         let sky = look.floor == .out ? look.sky : nil
-        haze(sky, distance: simd_length(eye - camera.target))
+        haze(sky, distance: pose.distance)
         weather.show(sky?.falling ?? HouseWeather.Kind(nil), moves: moves, fogColor: Self.blend(0x3A4654, 0xD0D8E0, sky?.day ?? 1))
         guard look != shown else { return }
         shown = look
@@ -455,13 +577,13 @@ final class HouseScene {
 /// gestures laid over it do that.
 struct HouseSceneView {
     let look: HouseLook
-    let camera: HouseCamera
-    let size: CGSize
+    let pose: HousePose
     /// Whether the alarm's walls and the weather move. Off for people who reduce motion.
     var moves = false
     /// Nil makes the picture ignore the pointer, as on the board tile.
     var onDrag: ((CGSize) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
+    var onTap: ((CGPoint) -> Void)?
 
     @MainActor
     fileprivate func configure(_ view: SCNView, _ house: HouseScene) {
@@ -501,7 +623,8 @@ extension HouseSceneView: NSViewRepresentable {
     func updateNSView(_ view: HouseNSView, context: Context) {
         view.onDrag = onDrag
         view.onZoom = onZoom
-        context.coordinator.update(look, camera: camera, size: size, moves: moves)
+        view.onTap = onTap
+        context.coordinator.update(look, pose: pose, moves: moves)
         animate(view)
         view.needsDisplay = true
     }
@@ -510,14 +633,25 @@ extension HouseSceneView: NSViewRepresentable {
 final class HouseNSView: SCNView {
     var onDrag: ((CGSize) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
+    var onTap: ((CGPoint) -> Void)?
+    /// How far the pointer moved since the button went down.
+    private var moved: CGFloat = 0
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         onDrag == nil ? nil : super.hitTest(point)
     }
 
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { moved = 0 }
+
+    override func mouseUp(with event: NSEvent) {
+        guard moved < 4 else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        // SwiftUI counts down from the top.
+        onTap?(CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
+    }
 
     override func mouseDragged(with event: NSEvent) {
+        moved += abs(event.deltaX) + abs(event.deltaY)
         onDrag?(CGSize(width: event.deltaX, height: event.deltaY))
     }
 
@@ -544,7 +678,7 @@ extension HouseSceneView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
-        context.coordinator.update(look, camera: camera, size: size, moves: moves)
+        context.coordinator.update(look, pose: pose, moves: moves)
         animate(view)
         view.setNeedsDisplay()
     }

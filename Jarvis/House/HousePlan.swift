@@ -77,6 +77,23 @@ struct HousePlan: Decodable {
         SIMD3(Float(x - 25), Float(height), Float(y - 24))
     }
 
+    /// Places on the first floor that Brian didn't draw as rooms but can be
+    /// tapped like one.
+    static let extraRooms = [
+        Room(id: "garage", f: .first, name: "Garage", x: 0, y: 22, w: 22, d: 22.5),
+        Room(id: "porch", f: .first, name: "Porch", x: 22, y: 38.2, w: 28, d: 6.3),
+    ]
+
+    func room(id: String) -> Room? { (rooms + Self.extraRooms).first { $0.id == id } }
+
+    func room(at spot: (x: Double, y: Double), on floor: HouseFloor) -> Room? {
+        (rooms + Self.extraRooms).first { $0.f == floor && $0.contains(spot.x, spot.y) }
+    }
+
+    func devices(in room: Room) -> [Device] {
+        devices.filter { $0.f == room.f && self.room(at: ($0.x, $0.y), on: room.f)?.id == room.id }
+    }
+
     func room(of device: Device) -> Room? {
         rooms.first { $0.f == device.f && $0.contains(device.x, device.y) }
     }

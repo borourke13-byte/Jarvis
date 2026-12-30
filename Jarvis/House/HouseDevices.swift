@@ -144,6 +144,18 @@ enum House {
             + MediaText.players(hub).filter { MediaText.isActive($0) }
     }
 
+    /// The lights, plugs, TVs and speakers in a room that are on.
+    static func thingsOn(_ hub: HubStore, in room: HousePlan.Room, _ plan: HousePlan) -> [HubEntity] {
+        plan.devices(in: room)
+            .filter { [.light, .tv, .speaker].contains($0.k) && isOn(hub, $0) }
+            .compactMap { entity(hub, $0) }
+    }
+
+    /// The door opening Brian said to leave alone, so it isn't brought up again.
+    static var leftOpen: Date?
+    /// The last doorbell press the house turned to.
+    static var answeredRing: Date?
+
     static func place(_ entity: HubEntity) -> String? {
         guard let plan = HousePlan.shared,
               let device = plan.devices.first(where: { ids[$0.id] == entity.entityId }) else { return nil }

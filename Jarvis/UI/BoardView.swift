@@ -186,6 +186,10 @@ struct BoardView: View {
                 Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
+                #if os(iOS)
+                // Its own line, where a phone has room for it.
+                if !editing { HomeStyleSwitch().padding(.top, 6) }
+                #endif
             }
             Spacer()
             // While editing, Done stays at the top where it's easy to reach.
@@ -194,8 +198,9 @@ struct BoardView: View {
             // Settings has its own tab on iPhone; the bell lists alerts.
             AlertBell()
             #else
+            if !editing { HomeStyleSwitch() }
             AlertBell()
-            settingsButton
+            HomeSettingsButton(openSettings: openSettings)
             #endif
         }
     }
@@ -215,24 +220,6 @@ struct BoardView: View {
                 .foregroundStyle(editing ? Theme.ground : Theme.secondary)
         }
         .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private var settingsButton: some View {
-        if let openSettings {
-            RoundButton(symbol: "gearshape", label: "Settings", size: 44, action: openSettings)
-        } else {
-            #if os(macOS)
-            SettingsLink {
-                Image(systemName: "gearshape")
-                    .font(.headline)
-                    .frame(width: 44, height: 44)
-                    .jarvisGlass(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
-            #endif
-        }
     }
 
     private var greeting: String {
