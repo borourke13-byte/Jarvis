@@ -39,8 +39,9 @@ struct BoardTile: View {
             tileContent
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
                 // The Security tile's lock glows past its edge; the tile's own
-                // rounded clip below still keeps it inside the tile.
-                .clipped(if: area != .security)
+                // rounded clip below still keeps it inside the tile. The
+                // House picture also runs to the tile's edges.
+                .clipped(if: area != .security && area != .house)
         }
         .padding(18)
         // Exactly the space the board gives it: content that doesn't fit is
@@ -82,6 +83,7 @@ struct BoardTile: View {
     @ViewBuilder
     private var tileContent: some View {
         switch area {
+        case .house: HouseTile()
         case .climate: ClimateTile()
         case .security: SecurityTile()
         case .lights: LightsTile()
@@ -135,6 +137,13 @@ enum TileStatus {
 
     static func text(_ area: Area, _ hub: HubStore) -> String? {
         switch area {
+        case .house:
+            guard hub.hasLoaded else { return nil }
+            let lights = House.count(House.thingsOn(hub))
+            // The picture can only draw the door open or shut, so anything
+            // other than closed is also said in words.
+            guard let door = Garage.doors(hub).first, door.state != "closed" else { return lights }
+            return lights + (door.isOffline ? " · garage not reporting" : " · garage \(door.state)")
         case .climate:
             guard let thermostat = hub.list("climate").first else { return nil }
             switch thermostat["hvac_action"]?.string {

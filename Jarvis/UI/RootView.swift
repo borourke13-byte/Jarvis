@@ -7,14 +7,20 @@ struct RootView: View {
     @AppStorage("greetingName") private var greetingName = ""
     @AppStorage("speakGreeting") private var speakGreeting = true
     @AppStorage("sayNameAs") private var sayNameAs = ""
+    @AppStorage(HomeStyle.key) private var homeStyle = HomeStyle.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if os(macOS)
     @State private var selection: SidebarItem? = .board
     #else
     @State private var tab: JarvisTab = .home
+    @State private var showingSettings = false
     @State private var sheetArea: Area?
     @State private var showingAsk = false
+    /// Room the pages leave under their content for the floating tab bar
+    /// (and the Jarvis bar while it's open), measured so larger text sizes
+    /// and the open Jarvis bar are covered too.
+    @State private var barClearance: CGFloat = 84
     #endif
 
     var body: some View {
@@ -28,12 +34,14 @@ struct RootView: View {
                 // Someone pressed the doorbell: go to its live view. iOS can't
                 // bring Jarvis forward from the background, so only while open.
                 guard ring != nil else { return }
+                // House view turns to the door and shows the video there.
                 #if os(macOS)
-                selection = .area(.cameras)
+                selection = homeStyle == .house ? .board : .area(.cameras)
                 #else
                 guard scenePhase == .active else { return }
                 sheetArea = nil
-                tab = .cameras
+                showingSettings = false
+                tab = homeStyle == .house ? .home : .cameras
                 #endif
             }
             .onAppear(perform: applyKeepScreenOn)
@@ -78,8 +86,8 @@ struct RootView: View {
         #if os(macOS)
         NavigationSplitView {
             List(selection: $selection) {
-                Label("Board", systemImage: "square.grid.2x2").tag(SidebarItem.board)
-                Section("Home") {
+                Label("Home", systemImage: "house.fill").tag(SidebarItem.board)
+                Section("Screens") {
                     ForEach(Area.allCases) { area in
                         Label(area.title, systemImage: area.symbol).tag(SidebarItem.area(area))
                     }
@@ -91,7 +99,7 @@ struct RootView: View {
                 Group {
                     switch selection ?? .board {
                     case .board:
-                        BoardView(open: { selection = .area($0) }, openSettings: nil)
+                        HomeView(open: { selection = .area($0) }, openSettings: nil)
                     case .area(let area):
                         AreaScreen(area: area)
                     }
@@ -109,19 +117,16 @@ struct RootView: View {
             Group {
                 switch tab {
                 case .home:
-                    BoardView(open: { sheetArea = $0 }, openSettings: { tab = .settings })
+                    HomeView(open: { sheetArea = $0 }, openSettings: { showingSettings = true })
+                        .safeAreaPadding(.bottom, barClearance)
                 case .cameras:
                     tabPage(.cameras)
                 case .family:
                     tabPage(.family)
-                case .settings:
-                    NavigationStack {
-                        SettingsView()
-                            .navigationTitle("Settings")
-                    }
+                case .garage:
+                    tabPage(.cars)
                 }
             }
-            .safeAreaPadding(.bottom, 84)
             .scrollDismissesKeyboard(.immediately)
             // The board shrinks back slightly while a tile's sheet is up.
             .scaleEffect(sheetArea == nil ? 1 : 0.93)
@@ -135,6 +140,8 @@ struct RootView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
+            // The bars' height plus their bottom padding and a small gap.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barClearance = $0 + 16 }
         }
         .preferredColorScheme(.dark)
         .sheet(item: $sheetArea) { area in
@@ -153,10 +160,32 @@ struct RootView: View {
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.dark)
         }
+        // Settings moved from the tab bar to a gear beside the alert bell
+        // (Brian, 2026-12-29); it opens as a sheet.
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .navigationTitle("Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "xmark") { showingSettings = false }
+                        }
+                    }
+            }
+            .environment(hub)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(.dark)
+        }
         .sensoryFeedback(.selection, trigger: tab)
         .sensoryFeedback(.impact(weight: .light), trigger: sheetArea)
         .onAppear {
-            if hub.status == .notSetUp { tab = .settings }
+            #if DEBUG
+            // The House view checks start on the home screen, hub or not.
+            if UserDefaults.standard.string(forKey: "JarvisHouseMoment") != nil { return }
+            #endif
+            if hub.status == .notSetUp { showingSettings = true }
         }
         #endif
     }
@@ -164,8 +193,11 @@ struct RootView: View {
     #if os(iOS)
     private func tabPage(_ area: Area) -> some View {
         NavigationStack {
+            // Inside the stack: padding outside it doesn't reach the page's
+            // scroll view, so its last items ended up under the tab bar.
             AreaScreen(area: area)
                 .navigationTitle(area.title)
+                .safeAreaPadding(.bottom, barClearance)
         }
     }
     #endif
@@ -185,7 +217,7 @@ enum SidebarItem: Hashable {
 
 #if os(iOS)
 enum JarvisTab: String, CaseIterable, Hashable {
-    case home, cameras, family, settings
+    case home, cameras, family, garage
 
     var title: String { rawValue.capitalized }
     var symbol: String {
@@ -193,7 +225,7 @@ enum JarvisTab: String, CaseIterable, Hashable {
         case .home: "house.fill"
         case .cameras: "video.fill"
         case .family: "person.2.fill"
-        case .settings: "gearshape.fill"
+        case .garage: "door.garage.closed"
         }
     }
 }
@@ -216,11 +248,6 @@ struct JarvisTabBar: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
-                                    .overlay(alignment: .topTrailing) {
-                                        if item == .settings && !Connections.shared.problems.isEmpty {
-                                            Circle().fill(Theme.warm).frame(width: 9, height: 9).offset(x: 5, y: -3)
-                                        }
-                                    }
                                 Text(item.title).font(.caption2.weight(.semibold))
                             }
                             .foregroundStyle(tab == item ? Theme.accent : Theme.text)

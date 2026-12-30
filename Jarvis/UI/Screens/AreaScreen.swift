@@ -5,6 +5,11 @@ struct AreaScreen: View {
     let area: Area
 
     var body: some View {
+        // The house fills the screen and is dragged to turn, so it doesn't scroll.
+        if area == .house { HouseScreen() } else { scrolling }
+    }
+
+    private var scrolling: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.gap) {
                 #if os(macOS)
@@ -25,6 +30,7 @@ struct AreaScreen: View {
     @ViewBuilder
     private var screen: some View {
         switch area {
+        case .house: EmptyView()
         case .climate: ClimateScreen()
         case .security: SecurityScreen()
         case .lights: LightsScreen()

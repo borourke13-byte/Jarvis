@@ -11,6 +11,7 @@ connection to the hub and updates the board the moment anything changes.
 
 - The glance board with all twelve areas, in the dark look from the approved mockups.
 - A full screen behind each tile:
+  - House: the house in 3D, floor by floor. Rooms glow when their lights are on; tap a device to use it.
   - Climate: temperature up and down, modes and comfort settings.
   - TVs and Sonos: power, play and pause, volume, inputs.
   - Lights and switches: on and off, and brightness where a light supports it.
@@ -46,5 +47,6 @@ For now the hub can only be reached on the home Wi-Fi, and the MacBook running i
 ## How the code is laid out
 
 - `Jarvis/Hub`: the connection to Home Assistant (its [WebSocket API](https://developers.home-assistant.io/docs/api/websocket)), and the settings and Keychain storage.
+- `Jarvis/House`: the 3D house. `HousePlan.json` is exported from the mockup Brian drew his rooms in.
 - `Jarvis/UI`: the board, its tiles, and the screen behind each tile.
 - `Support/Info.plist`: permission to use the local network, which reaching `homeassistant.local` requires.
