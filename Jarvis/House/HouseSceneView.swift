@@ -284,27 +284,30 @@ struct HouseCamera: Equatable {
             }
             if fits { far = distance } else { near = distance }
         }
-        // From behind it looks a little lower and farther back, so the patio
-        // is in the picture.
-        let target = middle + SIMD3<Float>(0, -5, -11) * behind
-        var pose = HousePose(eye: target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind), target: target)
-        guard var aside = shift, size.width > 0, size.height > 0 else { return pose }
         // Stepping the camera aside moves the house the other way.
+        var aside = shift ?? .zero
         func stepped(_ pose: HousePose) -> HousePose {
+            guard shift != nil, size.width > 0, size.height > 0 else { return pose }
             let half = tan(HousePose.fieldOfView * .pi / 360) * pose.distance
             let (right, up, _) = pose.axes
             let step = right * (aside.x * half * Float(size.width / size.height)) + up * (aside.y * half)
             return HousePose(eye: pose.eye - step, target: pose.target - step)
         }
-        // Near things look bigger, so the middle of the house isn't the middle
-        // of its picture, and stepping aside moves the near side more.
-        let wanted = aside
-        let homePose = HousePose(eye: middle + home * far, target: middle)
-        for _ in 0..<4 {
-            let (low, high) = Self.bounds(corners.compactMap { stepped(homePose).view($0, size: size) })
-            aside += wanted - (low + high) / 2
+        if let shift, size.width > 0, size.height > 0 {
+            // Near things look bigger, so the middle of the house isn't the
+            // middle of its picture, and stepping aside changes its size a bit.
+            for _ in 0..<5 {
+                let start = HousePose(eye: middle + home * far, target: middle)
+                let (low, high) = Self.bounds(corners.compactMap { stepped(start).view($0, size: size) })
+                aside += shift - (low + high) / 2
+                far *= max((high.x - low.x) / (fill.x * 2), (high.y - low.y) / (fill.y * 2))
+            }
         }
-        pose = stepped(pose)
+        // From behind it looks a little lower and farther back, so the patio
+        // is in the picture.
+        let target = middle + SIMD3<Float>(0, -5, -11) * behind
+        var pose = stepped(HousePose(eye: target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind), target: target))
+        guard shift != nil else { return pose }
         // Never down in the lawn, which would hide the house.
         pose.eye.y = max(pose.eye.y, 3)
         return pose
