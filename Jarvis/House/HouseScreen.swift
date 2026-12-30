@@ -519,17 +519,17 @@ struct HouseScreen: View {
     private func readingChips(_ plan: HousePlan, wide: Bool) -> some View {
         #if DEBUG
         if sampleReadings {
-            ForEach(["12 on", "Garage not reporting", "Alarm disarmed", "70° inside"], id: \.self) {
+            ForEach(["12 lights, 2 plugs, 3 TVs and Sonos on", "Garage not reporting", "Alarm disarmed", "70° inside"], id: \.self) {
                 HouseChip(text: $0, color: Theme.good)
             }
         }
         #endif
         if hub.hasLoaded {
-            let on = House.thingsOn(hub).count
+            let on = House.summary(hub, House.thingsOn(hub))
             Button {
                 if panel == .bedtime { closePanel(wide: wide) } else { glide { panel = .bedtime } }
             } label: {
-                HouseChip(text: on == 0 ? "All off" : "\(on) on", color: on == 0 ? Theme.good : Theme.warm)
+                HouseChip(text: on ?? "Lights and TVs off", color: on == nil ? Theme.good : Theme.warm)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Shows what's still on")
@@ -608,7 +608,7 @@ private struct HouseChip: View {
             Text(text)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(Theme.text)
-                .lineLimit(1)
+                .lineLimit(fills ? 2 : 1)
                 .minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 14)
@@ -802,8 +802,7 @@ private struct HousePanelView: View {
         case .room:
             guard let room else { return "" }
             if plan.devices(in: room).isEmpty { return "No devices in this room yet." }
-            let on = House.thingsOn(hub, in: room, plan).count
-            return on == 0 ? "Everything is off" : "\(on) on"
+            return House.summary(hub, House.thingsOn(hub, in: room, plan)) ?? "Everything is off"
         case .bedtime: return House.thingsOn(hub).isEmpty ? "Everything is off." : "Still on:"
         case .doorbell(let at): return "Rang at \(at.formatted(date: .omitted, time: .shortened))"
         case .garageOpen:
@@ -1064,9 +1063,9 @@ struct HouseTile: View {
 
     private var label: String {
         guard hub.hasLoaded else { return "Waiting for the hub" }
-        let on = House.thingsOn(hub).count
+        let on = House.summary(hub, House.thingsOn(hub))
         let door = Garage.doors(hub).first.map { ", garage \($0.isOffline ? "not reporting" : $0.state)" } ?? ""
         let alarm = House.alarm(hub).map { ", alarm \($0.lowercased())" } ?? ""
-        return (on == 0 ? "Everything off" : "\(on) on") + door + alarm
+        return (on ?? "Lights and TVs off") + door + alarm
     }
 }

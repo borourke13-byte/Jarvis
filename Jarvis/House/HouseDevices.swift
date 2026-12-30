@@ -144,6 +144,37 @@ enum House {
             + MediaText.players(hub).filter { MediaText.isActive($0) }
     }
 
+    /// What's on in words, such as "4 lights, 2 TVs and Sonos on". A bare count
+    /// said nothing (Brian, 2026-12-29). Nil when there's nothing to name.
+    static func summary(_ hub: HubStore, _ things: [HubEntity]) -> String? {
+        // A plug placed on the plan as a light runs a lamp or the tree.
+        let lamps = Set((HousePlan.shared?.devices ?? []).filter { $0.k == .light }.compactMap { ids[$0.id] })
+        var lights = 0, plugs = 0, tvs = 0, sonos = 0, speakers = 0
+        for thing in things {
+            if thing.domain == "media_player" {
+                if hub.platforms[thing.entityId] == "sonos" {
+                    sonos += 1
+                } else if MediaText.canPower(thing) {
+                    tvs += 1
+                } else {
+                    speakers += 1
+                }
+            } else if thing.domain == "light" || lamps.contains(thing.entityId) {
+                lights += 1
+            } else {
+                plugs += 1
+            }
+        }
+        func count(_ number: Int, _ word: String) -> String? {
+            number == 0 ? nil : "\(number) \(word)\(number == 1 ? "" : "s")"
+        }
+        let parts = [count(lights, "light"), count(plugs, "plug"), count(tvs, "TV"), count(speakers, "speaker"),
+                     sonos == 0 ? nil : "Sonos"].compactMap { $0 }
+        guard let last = parts.last else { return nil }
+        let list = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        return list + " on"
+    }
+
     /// The lights, plugs, TVs and speakers in a room that are on.
     static func thingsOn(_ hub: HubStore, in room: HousePlan.Room, _ plan: HousePlan) -> [HubEntity] {
         plan.devices(in: room)
