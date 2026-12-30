@@ -15,7 +15,8 @@ struct RootView: View {
     #else
     @State private var tab: JarvisTab = .home
     @State private var showingSettings = false
-    @State private var sheetArea: Area?
+    /// The card open over the home screen, if any.
+    @State private var homePath: [Area] = []
     @State private var showingAsk = false
     /// Room the pages leave under their content for the floating tab bar
     /// (and the Jarvis bar while it's open), measured so larger text sizes
@@ -39,7 +40,7 @@ struct RootView: View {
                 selection = homeStyle == .house ? .board : .area(.cameras)
                 #else
                 guard scenePhase == .active else { return }
-                sheetArea = nil
+                homePath = []
                 showingSettings = false
                 tab = homeStyle == .house ? .home : .cameras
                 #endif
@@ -117,26 +118,32 @@ struct RootView: View {
             Group {
                 switch tab {
                 case .home:
-                    HomeView(open: { sheetArea = $0 }, openSettings: { showingSettings = true })
-                        .safeAreaPadding(.bottom, barClearance)
+                    // A card opens as a page inside Home, so the tab bar stays
+                    // and Garage looks the same from its card and its tab
+                    // (Brian, 2026-12-29). The back arrow, a swipe from the
+                    // left edge or the Home tab closes it.
+                    NavigationStack(path: $homePath) {
+                        HomeView(open: { homePath = [$0] }, openSettings: { showingSettings = true })
+                            .safeAreaPadding(.bottom, barClearance)
+                            .navigationTitle("Home")
+                            .toolbar(.hidden, for: .navigationBar)
+                            .navigationDestination(for: Area.self) { page($0) }
+                    }
                 case .cameras:
-                    tabPage(.cameras)
+                    NavigationStack { page(.cameras) }
                 case .family:
-                    tabPage(.family)
+                    NavigationStack { page(.family) }
                 case .garage:
-                    tabPage(.cars)
+                    NavigationStack { page(.cars) }
                 }
             }
             .scrollDismissesKeyboard(.immediately)
-            // The board shrinks back slightly while a tile's sheet is up.
-            .scaleEffect(sheetArea == nil ? 1 : 0.93)
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35), value: sheetArea)
             VStack(spacing: 10) {
                 if showingAsk {
                     JarvisBar()
                         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
-                JarvisTabBar(tab: $tab, showingAsk: $showingAsk)
+                JarvisTabBar(tab: $tab, homePath: $homePath, showingAsk: $showingAsk)
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
@@ -144,22 +151,6 @@ struct RootView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barClearance = $0 + 16 }
         }
         .preferredColorScheme(.dark)
-        .sheet(item: $sheetArea) { area in
-            NavigationStack {
-                AreaScreen(area: area)
-                    .navigationTitle(area.title)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "xmark") { sheetArea = nil }
-                        }
-                    }
-            }
-            .environment(hub)
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-            .preferredColorScheme(.dark)
-        }
         // Settings moved from the tab bar to a gear beside the alert bell
         // (Brian, 2026-12-29); it opens as a sheet.
         .sheet(isPresented: $showingSettings) {
@@ -179,7 +170,7 @@ struct RootView: View {
             .preferredColorScheme(.dark)
         }
         .sensoryFeedback(.selection, trigger: tab)
-        .sensoryFeedback(.impact(weight: .light), trigger: sheetArea)
+        .sensoryFeedback(.impact(weight: .light), trigger: homePath)
         .onAppear {
             #if DEBUG
             // The House view checks start on the home screen, hub or not.
@@ -191,14 +182,14 @@ struct RootView: View {
     }
 
     #if os(iOS)
-    private func tabPage(_ area: Area) -> some View {
-        NavigationStack {
-            // Inside the stack: padding outside it doesn't reach the page's
-            // scroll view, so its last items ended up under the tab bar.
-            AreaScreen(area: area)
-                .navigationTitle(area.title)
-                .safeAreaPadding(.bottom, barClearance)
-        }
+    /// An area's page, the same whether it's a tab or opened from a card.
+    private func page(_ area: Area) -> some View {
+        // Inside the stack: padding outside it doesn't reach the page's
+        // scroll view, so its last items ended up under the tab bar.
+        AreaScreen(area: area)
+            .navigationTitle(area.title)
+            .navigationBarTitleDisplayMode(.large)
+            .safeAreaPadding(.bottom, barClearance)
     }
     #endif
 
@@ -234,6 +225,8 @@ enum JarvisTab: String, CaseIterable, Hashable {
 /// the chosen one, and a separate round button that opens "Ask Jarvis".
 struct JarvisTabBar: View {
     @Binding var tab: JarvisTab
+    /// The card open inside Home; the Home tab always goes back past it.
+    @Binding var homePath: [Area]
     @Binding var showingAsk: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var lens
@@ -244,7 +237,10 @@ struct JarvisTabBar: View {
                 HStack(spacing: 0) {
                     ForEach(JarvisTab.allCases, id: \.self) { item in
                         Button {
-                            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .bouncy(duration: 0.35)) { tab = item }
+                            withAnimation(reduceMotion ? .easeInOut(duration: 0.15) : .bouncy(duration: 0.35)) {
+                                tab = item
+                                if item == .home { homePath = [] }
+                            }
                         } label: {
                             VStack(spacing: 3) {
                                 Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
