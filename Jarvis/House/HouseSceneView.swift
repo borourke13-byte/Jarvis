@@ -283,6 +283,8 @@ struct HouseCamera: Equatable {
         let step = right * (shift.x * half * Float(size.width / size.height)) + up * (shift.y * half)
         pose.eye -= step
         pose.target -= step
+        // Never down in the lawn, which would hide the house.
+        pose.eye.y = max(pose.eye.y, 3)
         return pose
     }
 }
