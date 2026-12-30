@@ -144,6 +144,11 @@ enum House {
             + MediaText.players(hub).filter { MediaText.isActive($0) }
     }
 
+    /// The short way to say it where the words don't fit (Brian, 2026-12-29).
+    static func count(_ things: [HubEntity]) -> String {
+        things.isEmpty ? "All off" : "\(things.count) device\(things.count == 1 ? "" : "s") on"
+    }
+
     /// What's on in words, such as "4 lights, 2 TVs and Sonos on". A bare count
     /// said nothing (Brian, 2026-12-29). Nil when there's nothing to name.
     static func summary(_ hub: HubStore, _ things: [HubEntity]) -> String? {

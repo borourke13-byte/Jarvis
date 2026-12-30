@@ -519,17 +519,19 @@ struct HouseScreen: View {
     private func readingChips(_ plan: HousePlan, wide: Bool) -> some View {
         #if DEBUG
         if sampleReadings {
-            ForEach(["12 lights, 2 plugs, 3 TVs and Sonos on", "Garage not reporting", "Alarm disarmed", "70° inside"], id: \.self) {
+            HouseChip(text: "12 lights, 2 plugs, 3 TVs and Sonos on", short: "18 devices on", color: Theme.warm)
+            ForEach(["Garage not reporting", "Alarm disarmed", "70° inside"], id: \.self) {
                 HouseChip(text: $0, color: Theme.good)
             }
         }
         #endif
         if hub.hasLoaded {
-            let on = House.summary(hub, House.thingsOn(hub))
+            let things = House.thingsOn(hub)
+            let on = House.summary(hub, things)
             Button {
                 if panel == .bedtime { closePanel(wide: wide) } else { glide { panel = .bedtime } }
             } label: {
-                HouseChip(text: on ?? "Lights and TVs off", color: on == nil ? Theme.good : Theme.warm)
+                HouseChip(text: on ?? "Lights and TVs off", short: House.count(things), color: on == nil ? Theme.good : Theme.warm)
             }
             .buttonStyle(.plain)
             .accessibilityHint("Shows what's still on")
@@ -600,16 +602,21 @@ private extension EnvironmentValues {
 private struct HouseChip: View {
     @Environment(\.chipFills) private var fills
     let text: String
+    /// Said instead when the text doesn't fit on one line.
+    var short: String?
     let color: Color?
 
     var body: some View {
         HStack(spacing: 8) {
             if let color { Circle().fill(color).frame(width: 9, height: 9) }
-            Text(text)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.text)
-                .lineLimit(fills ? 2 : 1)
-                .minimumScaleFactor(0.75)
+            if let short, fills {
+                ViewThatFits(in: .horizontal) {
+                    line(text)
+                    line(short)
+                }
+            } else {
+                line(text)
+            }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
@@ -617,6 +624,14 @@ private struct HouseChip: View {
         .background { TileSurface().clipShape(Capsule()) }
         .overlay(Capsule().strokeBorder(Theme.edge, lineWidth: 1))
         .contentShape(Capsule())
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(Theme.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
     }
 }
 

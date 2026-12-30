@@ -139,7 +139,7 @@ enum TileStatus {
         switch area {
         case .house:
             guard hub.hasLoaded else { return nil }
-            let lights = House.summary(hub, House.thingsOn(hub)) ?? "All off"
+            let lights = House.count(House.thingsOn(hub))
             // The picture can only draw the door open or shut, so anything
             // other than closed is also said in words.
             guard let door = Garage.doors(hub).first, door.state != "closed" else { return lights }
