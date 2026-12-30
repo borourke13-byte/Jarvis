@@ -195,8 +195,9 @@ struct BoardView: View {
             // While editing, Done stays at the top where it's easy to reach.
             if editing { editButton }
             #if os(iOS)
-            // Settings has its own tab on iPhone; the bell lists alerts.
+            // The bell lists alerts; the gear beside it opens Settings.
             AlertBell()
+            if !editing { HomeSettingsButton(openSettings: openSettings) }
             #else
             if !editing { HomeStyleSwitch() }
             AlertBell()

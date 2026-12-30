@@ -70,6 +70,13 @@ struct HomeSettingsButton: View {
     var body: some View {
         if let openSettings {
             RoundButton(symbol: "gearshape", label: "Settings", size: 44, action: openSettings)
+                .overlay(alignment: .topTrailing) {
+                    // A connection needs attention (details in Settings).
+                    if !Connections.shared.problems.isEmpty {
+                        Circle().fill(Theme.warm).frame(width: 10, height: 10).offset(x: -2, y: 2)
+                            .accessibilityLabel("A connection needs attention")
+                    }
+                }
         } else {
             #if os(macOS)
             SettingsLink {

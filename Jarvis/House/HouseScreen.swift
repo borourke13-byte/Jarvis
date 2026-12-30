@@ -449,9 +449,7 @@ struct HouseScreen: View {
                 Spacer(minLength: 8)
                 HomeStyleSwitch()
                 AlertBell()
-                #if os(macOS)
                 HomeSettingsButton(openSettings: openSettings)
-                #endif
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -459,6 +457,7 @@ struct HouseScreen: View {
                     title
                     Spacer(minLength: 8)
                     AlertBell()
+                    HomeSettingsButton(openSettings: openSettings)
                 }
                 HomeStyleSwitch()
             }

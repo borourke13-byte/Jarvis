@@ -14,6 +14,7 @@ struct RootView: View {
     @State private var selection: SidebarItem? = .board
     #else
     @State private var tab: JarvisTab = .home
+    @State private var showingSettings = false
     @State private var sheetArea: Area?
     @State private var showingAsk = false
     #endif
@@ -111,16 +112,13 @@ struct RootView: View {
             Group {
                 switch tab {
                 case .home:
-                    HomeView(open: { sheetArea = $0 }, openSettings: { tab = .settings })
+                    HomeView(open: { sheetArea = $0 }, openSettings: { showingSettings = true })
                 case .cameras:
                     tabPage(.cameras)
                 case .family:
                     tabPage(.family)
-                case .settings:
-                    NavigationStack {
-                        SettingsView()
-                            .navigationTitle("Settings")
-                    }
+                case .garage:
+                    tabPage(.cars)
                 }
             }
             .safeAreaPadding(.bottom, 84)
@@ -155,6 +153,24 @@ struct RootView: View {
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.dark)
         }
+        // Settings moved from the tab bar to a gear beside the alert bell
+        // (Brian, 2026-12-29); it opens as a sheet.
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .navigationTitle("Settings")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done", systemImage: "xmark") { showingSettings = false }
+                        }
+                    }
+            }
+            .environment(hub)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(.dark)
+        }
         .sensoryFeedback(.selection, trigger: tab)
         .sensoryFeedback(.impact(weight: .light), trigger: sheetArea)
         .onAppear {
@@ -162,7 +178,7 @@ struct RootView: View {
             // The House view checks start on the home screen, hub or not.
             if UserDefaults.standard.string(forKey: "JarvisHouseMoment") != nil { return }
             #endif
-            if hub.status == .notSetUp { tab = .settings }
+            if hub.status == .notSetUp { showingSettings = true }
         }
         #endif
     }
@@ -191,7 +207,7 @@ enum SidebarItem: Hashable {
 
 #if os(iOS)
 enum JarvisTab: String, CaseIterable, Hashable {
-    case home, cameras, family, settings
+    case home, cameras, family, garage
 
     var title: String { rawValue.capitalized }
     var symbol: String {
@@ -199,7 +215,7 @@ enum JarvisTab: String, CaseIterable, Hashable {
         case .home: "house.fill"
         case .cameras: "video.fill"
         case .family: "person.2.fill"
-        case .settings: "gearshape.fill"
+        case .garage: "door.garage.closed"
         }
     }
 }
@@ -222,11 +238,6 @@ struct JarvisTabBar: View {
                         } label: {
                             VStack(spacing: 3) {
                                 Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
-                                    .overlay(alignment: .topTrailing) {
-                                        if item == .settings && !Connections.shared.problems.isEmpty {
-                                            Circle().fill(Theme.warm).frame(width: 9, height: 9).offset(x: 5, y: -3)
-                                        }
-                                    }
                                 Text(item.title).font(.caption2.weight(.semibold))
                             }
                             .foregroundStyle(tab == item ? Theme.accent : Theme.text)
