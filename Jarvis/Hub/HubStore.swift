@@ -806,15 +806,18 @@ final class HubStore {
     /// Ask the hub to do something, such as turning on a light.
     /// Returns what went wrong, or nil when the hub carried it out.
     @discardableResult
-    func call(_ domain: String, _ service: String, entity: String, data: [String: JSONValue] = [:]) async -> String? {
+    /// Pass no entity for an action that takes all it needs in `data` and
+    /// refuses a target (such as MercedesME's engine start, keyed by VIN).
+    func call(_ domain: String, _ service: String, entity: String?, data: [String: JSONValue] = [:]) async -> String? {
         do {
-            try await request([
+            var payload: [String: JSONValue] = [
                 "type": "call_service",
                 "domain": .string(domain),
                 "service": .string(service),
-                "target": ["entity_id": .string(entity)],
                 "service_data": .object(data),
-            ])
+            ]
+            if let entity { payload["target"] = ["entity_id": .string(entity)] }
+            try await request(payload)
             return nil
         } catch {
             let problem = Self.describe(error)
