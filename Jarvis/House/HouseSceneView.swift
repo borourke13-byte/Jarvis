@@ -289,17 +289,22 @@ struct HouseCamera: Equatable {
         let target = middle + SIMD3<Float>(0, -5, -11) * behind
         var pose = HousePose(eye: target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind), target: target)
         guard var aside = shift, size.width > 0, size.height > 0 else { return pose }
-        // Near things look bigger, so the middle of the house isn't the middle
-        // of its picture.
-        let homePose = HousePose(eye: middle + home * far, target: middle)
-        let (low, high) = Self.bounds(corners.compactMap { homePose.view($0, size: size) })
-        aside -= (low + high) / 2
         // Stepping the camera aside moves the house the other way.
-        let half = tan(HousePose.fieldOfView * .pi / 360) * pose.distance
-        let (right, up, _) = pose.axes
-        let step = right * (aside.x * half * Float(size.width / size.height)) + up * (aside.y * half)
-        pose.eye -= step
-        pose.target -= step
+        func stepped(_ pose: HousePose) -> HousePose {
+            let half = tan(HousePose.fieldOfView * .pi / 360) * pose.distance
+            let (right, up, _) = pose.axes
+            let step = right * (aside.x * half * Float(size.width / size.height)) + up * (aside.y * half)
+            return HousePose(eye: pose.eye - step, target: pose.target - step)
+        }
+        // Near things look bigger, so the middle of the house isn't the middle
+        // of its picture, and stepping aside moves the near side more.
+        let wanted = aside
+        let homePose = HousePose(eye: middle + home * far, target: middle)
+        for _ in 0..<4 {
+            let (low, high) = Self.bounds(corners.compactMap { stepped(homePose).view($0, size: size) })
+            aside += wanted - (low + high) / 2
+        }
+        pose = stepped(pose)
         // Never down in the lawn, which would hide the house.
         pose.eye.y = max(pose.eye.y, 3)
         return pose

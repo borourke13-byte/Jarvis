@@ -130,6 +130,14 @@ struct HouseScreen: View {
     /// A tap on the picture itself: into a floor from outside, into a room from
     /// its floor, and back out again.
     private func tap(_ point: CGPoint, _ plan: HousePlan, pose: HousePose, in size: CGSize, wide: Bool) {
+        #if os(iOS)
+        // The pins don't take touches themselves, so a slide that starts on
+        // one turns the house and never presses it.
+        func reach(_ item: PlacedDevice) -> CGFloat { hypot(item.spot.x - point.x, item.spot.y - point.y) }
+        if let nearest = pinSpots(plan, pose: pose, in: size, wide: wide).min(by: { reach($0) < reach($1) }), reach(nearest) <= 24 {
+            return tap(nearest.device, wide: wide)
+        }
+        #endif
         if floor == .out {
             if focus != nil { return closePanel(wide: wide) }
             switch pose.outsidePart(point, in: size) {
@@ -353,7 +361,7 @@ struct HouseScreen: View {
                         header(wide: wide)
                         AlertBanner()
                         HaloBreachBanner()
-                        ConnectionBanner(openSettings: openSettings)
+                        if !hidesSetup { ConnectionBanner(openSettings: openSettings) }
                         ConnectionsBanner(openSettings: openSettings)
                     }
                     chips(plan, wide: wide)
@@ -442,6 +450,15 @@ struct HouseScreen: View {
                 HomeStyleSwitch()
             }
         }
+    }
+
+    /// The simulator's sample readings stand in for a hub that's set up.
+    private var hidesSetup: Bool {
+        #if DEBUG
+        return sampleReadings
+        #else
+        return false
+        #endif
     }
 
     /// On a phone they're stacked two across so none has to be scrolled to
@@ -629,45 +646,9 @@ private struct HousePin: View {
     /// Bigger, with its name under it, where there's room.
     let wide: Bool
     let action: () -> Void
-    /// A finger that slides was turning the house, not pressing the pin.
-    @State private var slid = false
 
     var body: some View {
-        let on = House.isOn(hub, device)
-        let color = device.k == .light || device.k == .garage ? Theme.warm : Theme.accent
-        Button { if !slid { action() } } label: {
-            Group {
-                if quiet {
-                    Circle()
-                        .fill(Theme.heading.opacity(0.8))
-                        .overlay(Circle().strokeBorder(Theme.ground.opacity(0.7), lineWidth: 2))
-                        .frame(width: 14, height: 14)
-                        .frame(width: 32, height: 32)
-                } else {
-                    Image(systemName: House.symbol(hub, device))
-                        .font(.system(size: wide ? 18 : 15, weight: .medium))
-                        .foregroundStyle(on ? Theme.ground : Theme.heading)
-                        .frame(width: wide ? 44 : 34, height: wide ? 44 : 34)
-                        .background(on ? color : Color(hex: 0x161A26).opacity(0.85), in: Circle())
-                        .overlay(Circle().strokeBorder(selected ? Color.white : Color.white.opacity(0.25), lineWidth: selected ? 3 : 1))
-                        .shadow(color: on ? color.opacity(0.6) : .clear, radius: 10)
-                        .frame(width: 44, height: 44)
-                }
-            }
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { _ in slid = true }
-                .onEnded { _ in
-                    // The button hears about the same lift, before or after this.
-                    Task {
-                        try? await Task.sleep(nanoseconds: 100_000_000)
-                        slid = false
-                    }
-                }
-        )
+        press
         .help(device.name)
         .overlay(alignment: .top) {
             if !quiet && (wide || selected) {
@@ -681,6 +662,44 @@ private struct HousePin: View {
             }
         }
         .accessibilityLabel("\(device.name), \(House.status(hub, device))")
+    }
+
+    @ViewBuilder
+    private var press: some View {
+        #if os(iOS)
+        // HouseScreen's own tap finds the pin; this is for VoiceOver.
+        face
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action() }
+        #else
+        Button(action: action) { face }.buttonStyle(.plain)
+        #endif
+    }
+
+    private var face: some View {
+        let on = House.isOn(hub, device)
+        let color = device.k == .light || device.k == .garage ? Theme.warm : Theme.accent
+        return Group {
+            if quiet {
+                Circle()
+                    .fill(Theme.heading.opacity(0.8))
+                    .overlay(Circle().strokeBorder(Theme.ground.opacity(0.7), lineWidth: 2))
+                    .frame(width: 14, height: 14)
+                    .frame(width: 32, height: 32)
+            } else {
+                Image(systemName: House.symbol(hub, device))
+                    .font(.system(size: wide ? 18 : 15, weight: .medium))
+                    .foregroundStyle(on ? Theme.ground : Theme.heading)
+                    .frame(width: wide ? 44 : 34, height: wide ? 44 : 34)
+                    .background(on ? color : Color(hex: 0x161A26).opacity(0.85), in: Circle())
+                    .overlay(Circle().strokeBorder(selected ? Color.white : Color.white.opacity(0.25), lineWidth: selected ? 3 : 1))
+                    .shadow(color: on ? color.opacity(0.6) : .clear, radius: 10)
+                    .frame(width: 44, height: 44)
+            }
+        }
+        .contentShape(Circle())
     }
 }
 
