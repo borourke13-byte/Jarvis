@@ -30,6 +30,19 @@ final class Connections {
 
     var problems: [ConnectionCheck] { checks.filter { !$0.ok } }
 
+    /// Problems whose fix Brian has already opened from the banner. They stay
+    /// listed in Settings but leave the banner until they clear and come back.
+    private(set) var bannerSeen: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "connectionsBannerSeen") ?? [])
+
+    /// What the board's banner shows: problems not yet opened from it.
+    var bannerProblems: [ConnectionCheck] { problems.filter { !bannerSeen.contains($0.id) } }
+
+    /// Called when "How to fix" is pressed: the current problems leave the banner.
+    func markBannerSeen() {
+        bannerSeen.formUnion(problems.map(\.id))
+        UserDefaults.standard.set(Array(bannerSeen), forKey: "connectionsBannerSeen")
+    }
+
     func run(_ hub: HubStore) async {
         var results: [ConnectionCheck] = []
         brokenDomains = []
@@ -207,6 +220,11 @@ final class Connections {
         let current = Set(problems.map(\.id))
         let new = problems.filter { !announced.contains($0.id) }
         announced = announced.intersection(current)
+        // A problem that cleared shows on the banner again if it comes back.
+        if !bannerSeen.isSubset(of: current) {
+            bannerSeen = bannerSeen.intersection(current)
+            UserDefaults.standard.set(Array(bannerSeen), forKey: "connectionsBannerSeen")
+        }
         guard !new.isEmpty else { save(); return }
         let center = UNUserNotificationCenter.current()
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
@@ -341,7 +359,7 @@ struct ConnectionsBanner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let problems = connections.problems
+        let problems = connections.bannerProblems
         if !problems.isEmpty {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warm)
@@ -366,7 +384,10 @@ struct ConnectionsBanner: View {
 
     @ViewBuilder private var openButton: some View {
         if let openSettings {
-            Button("How to fix", action: openSettings)
+            Button("How to fix") {
+                connections.markBannerSeen()
+                openSettings()
+            }
                 .buttonStyle(.plain)
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14)
@@ -376,6 +397,7 @@ struct ConnectionsBanner: View {
         } else {
             #if os(macOS)
             SettingsLink { Text("How to fix") }
+                .simultaneousGesture(TapGesture().onEnded { connections.markBannerSeen() })
                 .buttonStyle(.plain)
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14)
