@@ -42,7 +42,7 @@ struct HouseScreen: View {
                         names(plan, pose: pose, in: space.size, wide: wide)
                         pins(plan, pose: pose, in: space.size, wide: wide)
                     }
-                    overlays(plan, wide: wide)
+                    overlays(plan, wide: wide, height: space.size.height)
                 }
                 .onChange(of: clock.date, initial: true) { notice(plan, wide: wide) }
                 .onChange(of: hub.doorbellRing) { notice(plan, wide: wide) }
@@ -343,7 +343,7 @@ struct HouseScreen: View {
 
     // MARK: Around the picture
 
-    private func overlays(_ plan: HousePlan, wide: Bool) -> some View {
+    private func overlays(_ plan: HousePlan, wide: Bool, height: CGFloat) -> some View {
         VStack(spacing: 12) {
             VStack(spacing: 12) {
                 // An open panel on a phone leaves room for the house only if
@@ -378,7 +378,9 @@ struct HouseScreen: View {
                     panelView(plan, wide: wide)
                 } else {
                     floorPicker(wide: wide)
-                    if isHome { HomeStrip(wide: wide, open: open) }
+                    // With banners up on a phone, the strip gives its space to
+                    // the house until they're gone.
+                    if isHome, wide || topBars < height * 0.48 { HomeStrip(wide: wide, open: open) }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height + 16 } action: { height in
@@ -627,11 +629,13 @@ private struct HousePin: View {
     /// Bigger, with its name under it, where there's room.
     let wide: Bool
     let action: () -> Void
+    /// A finger that slides was turning the house, not pressing the pin.
+    @State private var slid = false
 
     var body: some View {
         let on = House.isOn(hub, device)
         let color = device.k == .light || device.k == .garage ? Theme.warm : Theme.accent
-        Button(action: action) {
+        Button { if !slid { action() } } label: {
             Group {
                 if quiet {
                     Circle()
@@ -653,6 +657,17 @@ private struct HousePin: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
+                .onChanged { _ in slid = true }
+                .onEnded { _ in
+                    // The button hears about the same lift, before or after this.
+                    Task {
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        slid = false
+                    }
+                }
+        )
         .help(device.name)
         .overlay(alignment: .top) {
             if !quiet && (wide || selected) {
