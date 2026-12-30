@@ -154,6 +154,26 @@ enum Cars {
             .sorted { $0.name < $1.name }
     }
 
+    /// The Mercedes' VIN, which MercedesME 2020 puts on every entity it makes
+    /// and needs for engine start and stop. Never shown on screen.
+    static func mercedesVin(_ hub: HubStore, _ vehicle: HubEntity) -> String? {
+        guard platform(hub, vehicle) == "mbapi2020" else { return nil }
+        for part in [vehicle] + hub.siblings(of: vehicle) {
+            if let vin = part["vin"]?.string, vin.count == 17 { return vin }
+        }
+        return nil
+    }
+
+    /// Whether the Mercedes reports a remote start running: true, false, or
+    /// nil when it doesn't say.
+    static func mercedesRunning(_ hub: HubStore, _ vehicle: HubEntity) -> Bool? {
+        let part = hub.siblings(of: vehicle).first {
+            $0.domain == "binary_sensor" && ($0.entityId.contains("remote_start") || $0.entityId.contains("remotestart"))
+        }
+        guard let part, !part.isOffline else { return nil }
+        return part.state == "on"
+    }
+
     /// Remote start, when the connector offers it: the Ram's is a switch
     /// named Engine, on to start and off to stop.
     static func engine(_ hub: HubStore, _ vehicle: HubEntity) -> HubEntity? {
@@ -350,7 +370,8 @@ struct CarCard: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .task(id: vehicle.entityId) {
-            if let data = CarPictures.load(vehicle.entityId) { picture = PlatformImage(data: data) }
+            CarPictures.applyRequests(hub, vehicle)
+            if let data = CarPictures.load(vehicle.entityId) { picture = PlatformImage(data: data) } else { picture = nil }
         }
     }
 
@@ -565,6 +586,7 @@ struct CarPanel: View {
         let lockStatus = Cars.lockStatus(hub, vehicle)
         let commands = Cars.commands(hub, vehicle)
         let engine = Cars.engine(hub, vehicle)
+        let mercedesVin = Cars.mercedesVin(hub, vehicle)
         let facts: [(String, String?, String)] = [
             ("Fuel", reading("fuel_remaining", "fuel_level"), "fuelpump.fill"),
             ("Range", reading("driving_range", "range_liquid"), "road.lanes"),
@@ -603,9 +625,17 @@ struct CarPanel: View {
                                 .frame(maxWidth: 220, maxHeight: 120)
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        Button(picture == nil ? "Add a picture…" : "Change picture…") { choosingPicture = true }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
+                        HStack(spacing: 12) {
+                            Button(picture == nil ? "Add a picture…" : "Change picture…") { choosingPicture = true }
+                            if picture != nil {
+                                Button("Remove picture") {
+                                    CarPictures.remove(vehicle.entityId)
+                                    picture = nil
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
                     }
                 }
 
@@ -657,7 +687,7 @@ struct CarPanel: View {
                     }
                     .disabled(!lock.takesCommands || sending != nil)
                     .opacity(lock.takesCommands && sending == nil ? 1 : 0.5)
-                    .sheet(isPresented: Binding(get: { lockAction != nil }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
+                    .sheet(isPresented: Binding(get: { lockAction == "lock" || lockAction == "unlock" }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
                         carCodeSheet(lock)
                     }
                     if let remembered {
@@ -666,6 +696,22 @@ struct CarPanel: View {
                             .foregroundStyle(Theme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                }
+                if engine == nil, mercedesVin != nil {
+                    // MercedesME 2020 starts the engine with an action keyed
+                    // by VIN. The car or account may refuse it; the hub's
+                    // answer is shown below the buttons.
+                    let running = Cars.mercedesRunning(hub, vehicle)
+                    HStack(spacing: 12) {
+                        if running != true {
+                            lockButton("Start engine", "power", lit: false, tint: Theme.good) { engineStart = true }
+                        }
+                        if running != false {
+                            lockButton("Stop engine", "stop.fill", lit: false, tint: Theme.warm) { engineStart = false }
+                        }
+                    }
+                    .disabled(sending != nil)
+                    .opacity(sending == nil ? 1 : 0.5)
                 }
                 if engine != nil {
                     // The car may not report whether it's running, so both
@@ -706,7 +752,7 @@ struct CarPanel: View {
                         .foregroundStyle(outcome.failed ? Theme.alert : Theme.good)
                         .textSelection(.enabled)
                 }
-                if lock == nil && engine == nil && commands.isEmpty {
+                if lock == nil && engine == nil && mercedesVin == nil && commands.isEmpty {
                     Text("Lock, unlock and other remote controls aren't offered by the hub for this car yet, so this is view only.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
@@ -730,12 +776,17 @@ struct CarPanel: View {
             Button(engineStart == false ? "Stop engine" : "Start engine") {
                 if let engine, let start = engineStart {
                     send(start ? "Start" : "Stop", "switch", start ? "turn_on" : "turn_off", engine)
+                } else if let vin = Cars.mercedesVin(hub, vehicle), let start = engineStart {
+                    mercedesEngine(start: start, vin: vin)
                 }
                 engineStart = nil
             }
             Button("Cancel", role: .cancel) { engineStart = nil }
         } message: {
             if engineStart != false { Text("Never start it in a closed garage: the exhaust is deadly.") }
+        }
+        .sheet(isPresented: Binding(get: { lockAction == "start" }, set: { if !$0 { lockAction = nil; carCode = "" } })) {
+            carCodeSheet(nil)
         }
         .task(id: vehicle.entityId) { await loadPicture() }
         .fileImporter(isPresented: $choosingPicture, allowedContentTypes: [.image]) { result in
@@ -763,6 +814,8 @@ struct CarPanel: View {
 
     /// The picture chosen on this device, or else the hub's image of the car.
     private func loadPicture() async {
+        CarPictures.applyRequests(hub, vehicle)
+        if CarPictures.isHidden(vehicle.entityId) { picture = nil; return }
         if let data = CarPictures.load(vehicle.entityId), let image = PlatformImage(data: data) {
             picture = image
             return
@@ -796,6 +849,30 @@ enum CarPictures {
     static func save(_ data: Data, for id: String) {
         guard let folder else { return }
         try? data.write(to: folder.appendingPathComponent(id), options: .atomic)
+        UserDefaults.standard.removeObject(forKey: hiddenKey(id))
+    }
+
+    /// Deletes this device's picture and stops the hub's own image of the
+    /// car from showing in its place.
+    static func remove(_ id: String) {
+        if let folder { try? FileManager.default.removeItem(at: folder.appendingPathComponent(id)) }
+        UserDefaults.standard.set(true, forKey: hiddenKey(id))
+    }
+
+    static func isHidden(_ id: String) -> Bool {
+        UserDefaults.standard.bool(forKey: hiddenKey(id))
+    }
+
+    private static func hiddenKey(_ id: String) -> String { "jarvis.carPicture.hidden.\(id)" }
+
+    /// Brian asked (2026-12-29) for the Ram's picture to go on every device.
+    /// Done once per device, so a picture added later stays.
+    @MainActor
+    static func applyRequests(_ hub: HubStore, _ vehicle: HubEntity) {
+        let key = "jarvis.carPicture.ramRemoved.v1"
+        guard Cars.platform(hub, vehicle) == "uconnect", !UserDefaults.standard.bool(forKey: key) else { return }
+        remove(vehicle.entityId)
+        UserDefaults.standard.set(true, forKey: key)
     }
 
     static func load(_ id: String) -> Data? {
@@ -852,6 +929,35 @@ extension CarPanel {
         }
     }
 
+    /// Starts or stops the Mercedes through MercedesME 2020. Start needs the
+    /// car's Mercedes PIN: the hub uses the one saved in its settings, and
+    /// when there is none Jarvis asks for it (never stored) and tries again.
+    fileprivate func mercedesEngine(start: Bool, vin: String, pin: String? = nil) {
+        guard sending == nil else { return }
+        let title = start ? "Start" : "Stop"
+        sending = title
+        outcome = nil
+        Task {
+            var data: [String: JSONValue] = ["vin": .string(vin)]
+            if let pin { data["pin"] = .string(pin) }
+            let problem = await hub.call("mbapi2020", start ? "engine_start" : "engine_stop", entity: nil, data: data)
+            sending = nil
+            let time = Date().formatted(date: .omitted, time: .shortened)
+            if let problem {
+                if start, pin == nil, problem.localizedCaseInsensitiveContains("pin") {
+                    carCode = ""
+                    lockAction = "start"
+                    return
+                }
+                // The VIN is never shown.
+                let masked = problem.replacingOccurrences(of: vin, with: "the car")
+                outcome = ("\(title) didn't work (\(time)): \(masked)", true)
+            } else {
+                outcome = ("\(title) went through at \(time). The car can take a minute to answer.", false)
+            }
+        }
+    }
+
     fileprivate func press(_ action: String, _ lock: HubEntity) {
         if needsCode(lock) {
             carCode = ""
@@ -862,9 +968,9 @@ extension CarPanel {
     }
 
     @ViewBuilder
-    fileprivate func carCodeSheet(_ lock: HubEntity) -> some View {
+    fileprivate func carCodeSheet(_ lock: HubEntity?) -> some View {
         VStack(spacing: 22) {
-            Text(lockAction == "unlock" ? "Unlock the car" : "Lock the car")
+            Text(lockAction == "start" ? "Start the engine" : lockAction == "unlock" ? "Unlock the car" : "Lock the car")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(Theme.text)
             Text("Enter the car's 4-digit Mercedes PIN.")
@@ -881,12 +987,16 @@ extension CarPanel {
             HStack(spacing: 14) {
                 Button("Cancel") { lockAction = nil; carCode = "" }
                     .buttonStyle(.bordered)
-                Button(lockAction == "unlock" ? "Unlock" : "Lock") {
+                Button(lockAction == "start" ? "Start" : lockAction == "unlock" ? "Unlock" : "Lock") {
                     let action = lockAction ?? "lock"
                     let code = carCode
                     lockAction = nil
                     carCode = ""
-                    send(action.capitalized, "lock", action, lock, data: ["code": .string(code)])
+                    if action == "start" {
+                        if let vin = Cars.mercedesVin(hub, vehicle) { mercedesEngine(start: true, vin: vin, pin: code) }
+                    } else if let lock {
+                        send(action.capitalized, "lock", action, lock, data: ["code": .string(code)])
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(carCode.count != 4)
