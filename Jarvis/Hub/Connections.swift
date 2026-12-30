@@ -30,6 +30,35 @@ final class Connections {
 
     var problems: [ConnectionCheck] { checks.filter { !$0.ok } }
 
+    /// Problems whose fix was already opened from the home screen's banner.
+    /// They stay in Settings only (Brian, 2026-12-29). Each has the time it was
+    /// first seen working again, or 0 while it's still broken.
+    private var seen: [String: Double] = UserDefaults.standard.dictionary(forKey: "connectionsSeen") as? [String: Double] ?? [:]
+
+    /// What the home screen's banner still has to say.
+    var unseenProblems: [ConnectionCheck] { problems.filter { seen[$0.id] == nil } }
+
+    func markSeen() {
+        for problem in problems { seen[problem.id] = 0 }
+        UserDefaults.standard.set(seen, forKey: "connectionsSeen")
+    }
+
+    /// A problem that has been fixed for a day counts as new if it comes back.
+    /// Waiting a day keeps one that comes and goes from nagging.
+    private func forgetFixed() {
+        let broken = Set(problems.map(\.id)), now = Date().timeIntervalSince1970
+        for (id, fixedAt) in seen {
+            if broken.contains(id) {
+                seen[id] = 0
+            } else if fixedAt == 0 {
+                seen[id] = now
+            } else if now - fixedAt > 24 * 3600 {
+                seen[id] = nil
+            }
+        }
+        UserDefaults.standard.set(seen, forKey: "connectionsSeen")
+    }
+
     func run(_ hub: HubStore) async {
         var results: [ConnectionCheck] = []
         brokenDomains = []
@@ -105,6 +134,8 @@ final class Connections {
         }
         checks = results
         lastRun = Date()
+        // Without the hub, most problems can't be seen either way.
+        if hub.status == .connected { forgetFixed() }
         await announce()
     }
 
@@ -334,14 +365,18 @@ struct ConnectionsSection: View {
     }
 }
 
-/// On the board: a glass banner while any connection needs attention.
+/// On the home screen: a glass banner when a connection needs attention, until
+/// its "How to fix" has been opened.
 struct ConnectionsBanner: View {
     let openSettings: (() -> Void)?
     private var connections: Connections { Connections.shared }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettingsWindow
+    #endif
 
     var body: some View {
-        let problems = connections.problems
+        let problems = connections.unseenProblems
         if !problems.isEmpty {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warm)
@@ -364,25 +399,22 @@ struct ConnectionsBanner: View {
         }
     }
 
-    @ViewBuilder private var openButton: some View {
-        if let openSettings {
-            Button("How to fix", action: openSettings)
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14)
-                .frame(minHeight: 40)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .foregroundStyle(Theme.text)
-        } else {
-            #if os(macOS)
-            SettingsLink { Text("How to fix") }
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14)
-                .frame(minHeight: 40)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .foregroundStyle(Theme.text)
-            #endif
+    private var openButton: some View {
+        Button("How to fix") {
+            if let openSettings {
+                openSettings()
+            } else {
+                #if os(macOS)
+                openSettingsWindow()
+                #endif
+            }
+            connections.markSeen()
         }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .foregroundStyle(Theme.text)
     }
 }
