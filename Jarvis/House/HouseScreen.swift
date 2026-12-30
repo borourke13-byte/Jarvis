@@ -433,16 +433,15 @@ struct HouseScreen: View {
 
     @ViewBuilder
     private func header(wide: Bool) -> some View {
-        let title = VStack(alignment: .leading, spacing: 2) {
-            Text(Greeting.text(hub: hub, chosenName: greetingName))
-                .font((wide ? Font.title : .title2).weight(.semibold))
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
-                .font(.subheadline)
-                .foregroundStyle(Theme.secondary)
-        }
+        let greeting = Text(Greeting.text(hub: hub, chosenName: greetingName))
+            .font((wide ? Font.title : .title2).weight(.semibold))
+            .foregroundStyle(Theme.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+        let date = Text(Date().formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+        let title = VStack(alignment: .leading, spacing: 2) { greeting; date }
         if wide {
             HStack(spacing: 12) {
                 title
@@ -452,13 +451,16 @@ struct HouseScreen: View {
                 HomeSettingsButton(openSettings: openSettings)
             }
         } else {
+            // On a phone the date gets its own line, so the bell and gear
+            // beside the greeting never cut it off.
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    title
+                    greeting
                     Spacer(minLength: 8)
                     AlertBell()
                     HomeSettingsButton(openSettings: openSettings)
                 }
+                date.padding(.top, -6)
                 HomeStyleSwitch()
             }
         }
