@@ -442,38 +442,67 @@ struct HouseScreen: View {
         }
     }
 
+    /// On a phone they're stacked two across so none has to be scrolled to
+    /// (Brian, 2026-12-29). The doors and windows line is too long for half.
+    @ViewBuilder
     private func chips(_ plan: HousePlan, wide: Bool) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                // On the home screen the banner says so.
-                if hub.status != .connected, !isHome {
-                    chip("Not connected to the hub", color: Theme.alert)
-                }
-                if hub.hasLoaded {
-                    let on = House.thingsOn(hub).count
-                    Button {
-                        if panel == .bedtime { closePanel(wide: wide) } else { glide { panel = .bedtime } }
-                    } label: {
-                        chip(on == 0 ? "All off" : "\(on) on", color: on == 0 ? Theme.good : Theme.warm)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Shows what's still on")
-                    if let door = garageDoor {
-                        deviceChip("Garage \(door.isOffline ? "not reporting" : door.state)", color: Garage.color(door.state), .garage, plan, wide: wide)
-                    }
-                    if let alarm = House.alarm(hub) {
-                        chip("Alarm \(alarm.lowercased())", color: SecuritySummaryTile.statusColor(hub: hub))
-                    }
-                    if GoogleAlarm.shared.isAvailable, let sensors = GoogleAlarm.shared.sensorSummary {
-                        chip(sensors, color: GoogleAlarm.shared.openSensors.isEmpty ? Theme.good : Theme.warm)
-                    }
-                    if let thermostat = hub.list("climate").first, !thermostat.isOffline {
-                        deviceChip("\(formatTemperature(thermostat["current_temperature"]?.double)) inside", color: nil, .thermo, plan, wide: wide)
-                    }
+        if wide {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    connectionChip
+                    readingChips(plan, wide: wide)
+                    sensorsChip
                 }
             }
+            .scrollClipDisabled()
+        } else {
+            VStack(spacing: 8) {
+                connectionChip
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
+                    readingChips(plan, wide: wide)
+                }
+                sensorsChip
+            }
+            .environment(\.chipFills, true)
         }
-        .scrollClipDisabled()
+    }
+
+    @ViewBuilder
+    private var connectionChip: some View {
+        // On the home screen the banner says so.
+        if hub.status != .connected, !isHome {
+            HouseChip(text: "Not connected to the hub", color: Theme.alert)
+        }
+    }
+
+    @ViewBuilder
+    private func readingChips(_ plan: HousePlan, wide: Bool) -> some View {
+        if hub.hasLoaded {
+            let on = House.thingsOn(hub).count
+            Button {
+                if panel == .bedtime { closePanel(wide: wide) } else { glide { panel = .bedtime } }
+            } label: {
+                HouseChip(text: on == 0 ? "All off" : "\(on) on", color: on == 0 ? Theme.good : Theme.warm)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows what's still on")
+            if let door = garageDoor {
+                deviceChip("Garage \(door.isOffline ? "not reporting" : door.state)", color: Garage.color(door.state), .garage, plan, wide: wide)
+            }
+            if let alarm = House.alarm(hub) {
+                HouseChip(text: "Alarm \(alarm.lowercased())", color: SecuritySummaryTile.statusColor(hub: hub))
+            }
+            if let thermostat = hub.list("climate").first, !thermostat.isOffline {
+                deviceChip("\(formatTemperature(thermostat["current_temperature"]?.double)) inside", color: nil, .thermo, plan, wide: wide)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sensorsChip: some View {
+        if hub.hasLoaded, GoogleAlarm.shared.isAvailable, let sensors = GoogleAlarm.shared.sensorSummary {
+            HouseChip(text: sensors, color: GoogleAlarm.shared.openSensors.isEmpty ? Theme.good : Theme.warm)
+        }
     }
 
     /// A reading that opens its device.
@@ -481,21 +510,9 @@ struct HouseScreen: View {
         Button {
             if let device = plan.devices.first(where: { $0.k == kind }) { openDevice(device, wide: wide) }
         } label: {
-            chip(text, color: color)
+            HouseChip(text: text, color: color)
         }
         .buttonStyle(.plain)
-    }
-
-    private func chip(_ text: String, color: Color?) -> some View {
-        HStack(spacing: 8) {
-            if let color { Circle().fill(color).frame(width: 9, height: 9) }
-            Text(text).font(.subheadline.weight(.medium)).foregroundStyle(Theme.text).lineLimit(1)
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .background { TileSurface().clipShape(Capsule()) }
-        .overlay(Capsule().strokeBorder(Theme.edge, lineWidth: 1))
-        .contentShape(Capsule())
     }
 
     private func floorPicker(wide: Bool) -> some View {
@@ -521,6 +538,35 @@ struct HouseScreen: View {
         .padding(4)
         .frame(maxWidth: 460)
         .jarvisGlass(Capsule())
+    }
+}
+
+private extension EnvironmentValues {
+    /// Whether the readings above the house stretch to fill their column.
+    @Entry var chipFills = false
+}
+
+/// One reading above the house.
+private struct HouseChip: View {
+    @Environment(\.chipFills) private var fills
+    let text: String
+    let color: Color?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let color { Circle().fill(color).frame(width: 9, height: 9) }
+            Text(text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
+        .background { TileSurface().clipShape(Capsule()) }
+        .overlay(Capsule().strokeBorder(Theme.edge, lineWidth: 1))
+        .contentShape(Capsule())
     }
 }
 
