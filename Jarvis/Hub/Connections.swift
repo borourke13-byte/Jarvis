@@ -30,17 +30,33 @@ final class Connections {
 
     var problems: [ConnectionCheck] { checks.filter { !$0.ok } }
 
-    /// Problems whose fix Brian has already opened from the banner. They stay
-    /// listed in Settings but leave the banner until they clear and come back.
-    private(set) var bannerSeen: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "connectionsBannerSeen") ?? [])
+    /// Problems whose fix was already opened from the home screen's banner.
+    /// They stay in Settings only (Brian, 2026-12-29). Each has the time it was
+    /// first seen working again, or 0 while it's still broken.
+    private var seen: [String: Double] = UserDefaults.standard.dictionary(forKey: "connectionsSeen") as? [String: Double] ?? [:]
 
-    /// What the board's banner shows: problems not yet opened from it.
-    var bannerProblems: [ConnectionCheck] { problems.filter { !bannerSeen.contains($0.id) } }
+    /// What the home screen's banner still has to say.
+    var unseenProblems: [ConnectionCheck] { problems.filter { seen[$0.id] == nil } }
 
-    /// Called when "How to fix" is pressed: the current problems leave the banner.
-    func markBannerSeen() {
-        bannerSeen.formUnion(problems.map(\.id))
-        UserDefaults.standard.set(Array(bannerSeen), forKey: "connectionsBannerSeen")
+    func markSeen() {
+        for problem in problems { seen[problem.id] = 0 }
+        UserDefaults.standard.set(seen, forKey: "connectionsSeen")
+    }
+
+    /// A problem that has been fixed for a day counts as new if it comes back.
+    /// Waiting a day keeps one that comes and goes from nagging.
+    private func forgetFixed() {
+        let broken = Set(problems.map(\.id)), now = Date().timeIntervalSince1970
+        for (id, fixedAt) in seen {
+            if broken.contains(id) {
+                seen[id] = 0
+            } else if fixedAt == 0 {
+                seen[id] = now
+            } else if now - fixedAt > 24 * 3600 {
+                seen[id] = nil
+            }
+        }
+        UserDefaults.standard.set(seen, forKey: "connectionsSeen")
     }
 
     func run(_ hub: HubStore) async {
@@ -118,6 +134,8 @@ final class Connections {
         }
         checks = results
         lastRun = Date()
+        // Without the hub, most problems can't be seen either way.
+        if hub.status == .connected { forgetFixed() }
         await announce()
     }
 
@@ -220,11 +238,6 @@ final class Connections {
         let current = Set(problems.map(\.id))
         let new = problems.filter { !announced.contains($0.id) }
         announced = announced.intersection(current)
-        // A problem that cleared shows on the banner again if it comes back.
-        if !bannerSeen.isSubset(of: current) {
-            bannerSeen = bannerSeen.intersection(current)
-            UserDefaults.standard.set(Array(bannerSeen), forKey: "connectionsBannerSeen")
-        }
         guard !new.isEmpty else { save(); return }
         let center = UNUserNotificationCenter.current()
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
@@ -352,14 +365,18 @@ struct ConnectionsSection: View {
     }
 }
 
-/// On the board: a glass banner while any connection needs attention.
+/// On the home screen: a glass banner when a connection needs attention, until
+/// its "How to fix" has been opened.
 struct ConnectionsBanner: View {
     let openSettings: (() -> Void)?
     private var connections: Connections { Connections.shared }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(macOS)
+    @Environment(\.openSettings) private var openSettingsWindow
+    #endif
 
     var body: some View {
-        let problems = connections.bannerProblems
+        let problems = connections.unseenProblems
         if !problems.isEmpty {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warm)
@@ -382,29 +399,22 @@ struct ConnectionsBanner: View {
         }
     }
 
-    @ViewBuilder private var openButton: some View {
-        if let openSettings {
-            Button("How to fix") {
-                connections.markBannerSeen()
+    private var openButton: some View {
+        Button("How to fix") {
+            if let openSettings {
                 openSettings()
+            } else {
+                #if os(macOS)
+                openSettingsWindow()
+                #endif
             }
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14)
-                .frame(minHeight: 40)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .foregroundStyle(Theme.text)
-        } else {
-            #if os(macOS)
-            SettingsLink { Text("How to fix") }
-                .simultaneousGesture(TapGesture().onEnded { connections.markBannerSeen() })
-                .buttonStyle(.plain)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14)
-                .frame(minHeight: 40)
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .foregroundStyle(Theme.text)
-            #endif
+            connections.markSeen()
         }
+        .buttonStyle(.plain)
+        .font(.subheadline.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .glassEffect(.regular.interactive(), in: Capsule())
+        .foregroundStyle(Theme.text)
     }
 }
