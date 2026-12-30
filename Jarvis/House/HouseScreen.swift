@@ -20,7 +20,7 @@ struct HouseScreen: View {
     @State private var camera = HouseCamera(.out)
     @State private var panel: HousePanel?
     @State private var opened: Area?
-    @State private var lastDrag: CGSize = .zero
+    @State private var touch = HouseTouch()
     @State private var lastPinch: CGFloat = 1
     /// How much of the picture the bars above and below it cover.
     @State private var topBars: CGFloat = 0
@@ -134,7 +134,7 @@ struct HouseScreen: View {
         // The pins don't take touches themselves, so a slide that starts on
         // one turns the house and never presses it.
         func reach(_ item: PlacedDevice) -> CGFloat { hypot(item.spot.x - point.x, item.spot.y - point.y) }
-        if let nearest = pinSpots(plan, pose: pose, in: size, wide: wide).min(by: { reach($0) < reach($1) }), reach(nearest) <= 24 {
+        if let nearest = pinSpots(plan, pose: pose, in: size, wide: wide).min(by: { reach($0) < reach($1) }), reach(nearest) <= 22 {
             return tap(nearest.device, wide: wide)
         }
         #endif
@@ -212,19 +212,32 @@ struct HouseScreen: View {
         #else
         return scene
             .contentShape(Rectangle())
-            .onTapGesture { point in tap(point, plan, pose: pose, in: size, wide: wide) }
+            // One gesture for both, so a slide can never also count as a tap.
             .gesture(
-                DragGesture(minimumDistance: 4)
+                DragGesture(minimumDistance: 0)
                     .onChanged { drag in
-                        camera.drag(by: CGSize(width: drag.translation.width - lastDrag.width,
-                                               height: drag.translation.height - lastDrag.height))
-                        lastDrag = drag.translation
+                        if touch.from != drag.startLocation || touch.done {
+                            touch = HouseTouch(from: drag.startLocation)
+                        }
+                        if !touch.slid {
+                            guard hypot(drag.translation.width, drag.translation.height) >= 8 else { return }
+                            touch.slid = true
+                            touch.last = drag.translation
+                        }
+                        camera.drag(by: CGSize(width: drag.translation.width - touch.last.width,
+                                               height: drag.translation.height - touch.last.height))
+                        touch.last = drag.translation
                     }
-                    .onEnded { _ in lastDrag = .zero }
+                    .onEnded { drag in
+                        let isTap = !touch.slid && !touch.pinched && hypot(drag.translation.width, drag.translation.height) < 8
+                        touch.done = true
+                        if isTap { tap(drag.startLocation, plan, pose: pose, in: size, wide: wide) }
+                    }
             )
             .simultaneousGesture(
                 MagnifyGesture()
                     .onChanged { pinch in
+                        touch.pinched = true
                         camera.zoom(by: lastPinch / max(pinch.magnification, 0.01))
                         lastPinch = pinch.magnification
                     }
@@ -604,6 +617,17 @@ private struct HouseChip: View {
         .overlay(Capsule().strokeBorder(Theme.edge, lineWidth: 1))
         .contentShape(Capsule())
     }
+}
+
+/// One finger on the picture, from touching down to lifting off.
+private struct HouseTouch {
+    /// Where it came down. A different place means a new touch, even if the
+    /// system never said that the last one ended.
+    var from: CGPoint?
+    var last: CGSize = .zero
+    var slid = false
+    var pinched = false
+    var done = false
 }
 
 private struct PlacedDevice: Identifiable {
