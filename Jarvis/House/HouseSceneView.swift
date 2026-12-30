@@ -218,8 +218,8 @@ struct HouseCamera: Equatable {
     /// Keeps the house in the part of the view that nothing covers.
     mutating func keepClear(_ edges: EdgeInsets, in size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        let width = max(0.3, 1 - (edges.leading + edges.trailing) / size.width)
-        let height = max(0.3, 1 - (edges.top + edges.bottom) / size.height)
+        let width = max(0.2, 1 - (edges.leading + edges.trailing) / size.width)
+        let height = max(0.2, 1 - (edges.top + edges.bottom) / size.height)
         fill = SIMD2(Float(width), Float(height)) * 0.94
         shift = SIMD2(Float((edges.leading - edges.trailing) / size.width), Float((edges.bottom - edges.top) / size.height))
     }

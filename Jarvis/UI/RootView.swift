@@ -158,6 +158,10 @@ struct RootView: View {
         .sensoryFeedback(.selection, trigger: tab)
         .sensoryFeedback(.impact(weight: .light), trigger: sheetArea)
         .onAppear {
+            #if DEBUG
+            // The House view checks start on the home screen, hub or not.
+            if UserDefaults.standard.string(forKey: "JarvisHouseMoment") != nil { return }
+            #endif
             if hub.status == .notSetUp { tab = .settings }
         }
         #endif

@@ -346,15 +346,20 @@ struct HouseScreen: View {
     private func overlays(_ plan: HousePlan, wide: Bool) -> some View {
         VStack(spacing: 12) {
             VStack(spacing: 12) {
-                if isHome {
-                    header(wide: wide)
-                    AlertBanner()
-                    HaloBreachBanner()
-                    ConnectionBanner(openSettings: openSettings)
-                    ConnectionsBanner(openSettings: openSettings)
+                // An open panel on a phone leaves room for the house only if
+                // everything above it steps aside until it's closed.
+                if wide || panel == nil {
+                    if isHome {
+                        header(wide: wide)
+                        AlertBanner()
+                        HaloBreachBanner()
+                        ConnectionBanner(openSettings: openSettings)
+                        ConnectionsBanner(openSettings: openSettings)
+                    }
+                    chips(plan, wide: wide)
                 }
-                chips(plan, wide: wide)
             }
+            .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self) { $0.size.height + 16 } action: { height in
                 if topBars == 0 { topBars = height } else { glide { topBars = height } }
             }
@@ -362,8 +367,8 @@ struct HouseScreen: View {
                 Spacer(minLength: 0)
                 if wide, panel != nil {
                     panelView(plan, wide: wide).frame(width: Self.panelWidth)
-                } else {
-                    backButton(wide: wide)
+                } else if panel == nil, camera != start(floor, nil, wide: wide) {
+                    resetButton(wide: wide)
                 }
             }
             Spacer(minLength: 0)
@@ -396,24 +401,11 @@ struct HouseScreen: View {
         }
     }
 
-    @ViewBuilder
-    private func backButton(wide: Bool) -> some View {
-        if focus != nil {
-            Button { closePanel(wide: wide) } label: {
-                Text(floor == .out ? "Whole house" : "Whole floor")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.text)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    .jarvisGlass(Capsule())
-            }
-            .buttonStyle(.plain)
-        } else if camera != start(floor, nil, wide: wide) {
-            RoundButton(symbol: "arrow.counterclockwise", label: "Reset the view", size: 44) {
-                glide { camera = start(floor, nil, wide: wide) }
-            }
-            .help("Reset the view")
+    private func resetButton(wide: Bool) -> some View {
+        RoundButton(symbol: "arrow.counterclockwise", label: "Reset the view", size: 44) {
+            glide { camera = start(floor, nil, wide: wide) }
         }
+        .help("Reset the view")
     }
 
     @ViewBuilder
