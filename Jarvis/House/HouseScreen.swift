@@ -467,6 +467,13 @@ struct HouseScreen: View {
         }
     }
 
+    #if DEBUG
+    /// The simulator has no hub: "-JarvisHouseSample YES" shows long readings.
+    private var sampleReadings: Bool {
+        hub.status == .notSetUp && UserDefaults.standard.bool(forKey: "JarvisHouseSample")
+    }
+    #endif
+
     @ViewBuilder
     private var connectionChip: some View {
         // On the home screen the banner says so.
@@ -477,6 +484,13 @@ struct HouseScreen: View {
 
     @ViewBuilder
     private func readingChips(_ plan: HousePlan, wide: Bool) -> some View {
+        #if DEBUG
+        if sampleReadings {
+            ForEach(["12 on", "Garage not reporting", "Alarm disarmed", "70° inside"], id: \.self) {
+                HouseChip(text: $0, color: Theme.good)
+            }
+        }
+        #endif
         if hub.hasLoaded {
             let on = House.thingsOn(hub).count
             Button {
@@ -500,6 +514,9 @@ struct HouseScreen: View {
 
     @ViewBuilder
     private var sensorsChip: some View {
+        #if DEBUG
+        if sampleReadings { HouseChip(text: "Living Room Window 1 and Kitchen Window open", color: Theme.warm) }
+        #endif
         if hub.hasLoaded, GoogleAlarm.shared.isAvailable, let sensors = GoogleAlarm.shared.sensorSummary {
             HouseChip(text: sensors, color: GoogleAlarm.shared.openSensors.isEmpty ? Theme.good : Theme.warm)
         }
