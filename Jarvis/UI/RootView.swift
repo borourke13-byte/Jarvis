@@ -17,6 +17,10 @@ struct RootView: View {
     @State private var showingSettings = false
     @State private var sheetArea: Area?
     @State private var showingAsk = false
+    /// Room the pages leave under their content for the floating tab bar
+    /// (and the Jarvis bar while it's open), measured so larger text sizes
+    /// and the open Jarvis bar are covered too.
+    @State private var barClearance: CGFloat = 84
     #endif
 
     var body: some View {
@@ -114,6 +118,7 @@ struct RootView: View {
                 switch tab {
                 case .home:
                     HomeView(open: { sheetArea = $0 }, openSettings: { showingSettings = true })
+                        .safeAreaPadding(.bottom, barClearance)
                 case .cameras:
                     tabPage(.cameras)
                 case .family:
@@ -122,7 +127,6 @@ struct RootView: View {
                     tabPage(.cars)
                 }
             }
-            .safeAreaPadding(.bottom, 84)
             .scrollDismissesKeyboard(.immediately)
             // The board shrinks back slightly while a tile's sheet is up.
             .scaleEffect(sheetArea == nil ? 1 : 0.93)
@@ -136,6 +140,8 @@ struct RootView: View {
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
+            // The bars' height plus their bottom padding and a small gap.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barClearance = $0 + 16 }
         }
         .preferredColorScheme(.dark)
         .sheet(item: $sheetArea) { area in
@@ -187,8 +193,11 @@ struct RootView: View {
     #if os(iOS)
     private func tabPage(_ area: Area) -> some View {
         NavigationStack {
+            // Inside the stack: padding outside it doesn't reach the page's
+            // scroll view, so its last items ended up under the tab bar.
             AreaScreen(area: area)
                 .navigationTitle(area.title)
+                .safeAreaPadding(.bottom, barClearance)
         }
     }
     #endif
