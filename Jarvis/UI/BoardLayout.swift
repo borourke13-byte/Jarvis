@@ -21,6 +21,8 @@ final class BoardArrangement {
     static let maxWidth = 4
     static let maxHeight = 3
     private static let key = "jarvis.board.layout.v1"
+    /// Areas that never get a tile.
+    private static let offBoard: Set<String> = [Area.house.rawValue]
 
     private(set) var tiles: [TileConfig]
 
@@ -39,7 +41,9 @@ final class BoardArrangement {
         var saved: [TileConfig] = []
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode([TileConfig].self, from: data) {
-            saved = decoded.filter { $0.area != nil }
+            // The house has its own view (House/Cards switch), so it's no
+            // longer a tile, also where an earlier layout listed it (Brian, 2026-12-29).
+            saved = decoded.filter { $0.area != nil && !Self.offBoard.contains($0.areaName) }
         }
         tiles = Self.completed(saved)
         // One-time: an earlier build hid the Cameras tile when cameras moved to
@@ -119,7 +123,8 @@ final class BoardArrangement {
     /// Adds any area the saved layout doesn't know about yet, at its default size.
     private static func completed(_ saved: [TileConfig]) -> [TileConfig] {
         var result = saved
-        for area in Area.allCases where !result.contains(where: { $0.areaName == area.rawValue }) {
+        for area in Area.allCases where !offBoard.contains(area.rawValue)
+            && !result.contains(where: { $0.areaName == area.rawValue }) {
             result.append(TileConfig(areaName: area.rawValue, width: area.span, height: 1, hidden: false))
         }
         return result

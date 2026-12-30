@@ -26,9 +26,7 @@ struct HomeView: View {
     var body: some View {
         switch style {
         case .cards:
-            BoardView(open: { area in
-                if area == .house { style = .house } else { open(area) }
-            }, openSettings: openSettings)
+            BoardView(open: open, openSettings: openSettings)
         case .house:
             HouseScreen(isHome: true, openArea: open, openSettings: openSettings)
         }
