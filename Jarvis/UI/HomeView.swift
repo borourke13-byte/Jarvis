@@ -3,7 +3,8 @@ import SwiftUI
 /// The two home screens (Brian approved the mockup 2026-12-29): the board of
 /// cards, or the 3D house. Each device remembers its own.
 enum HomeStyle: String, CaseIterable {
-    case cards, house
+    /// In the order the switch shows them.
+    case house, cards
 
     static let key = "homeStyle"
 
@@ -34,7 +35,7 @@ struct HomeView: View {
     }
 }
 
-/// Cards or House, at the top of both home screens.
+/// House or Cards, at the top of both home screens.
 struct HomeStyleSwitch: View {
     @AppStorage(HomeStyle.key) private var style = HomeStyle.standard
 
