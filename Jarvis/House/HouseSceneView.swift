@@ -162,7 +162,7 @@ struct HouseCamera: Equatable {
     /// How much of the view the house may fill, from 0 to 1 each way.
     private var fill: SIMD2<Float>
     /// How far the house sits from the middle of the view, from -1 to 1 each way.
-    private var shift = SIMD2<Float>(0, 0)
+    private var shift: SIMD2<Float>?
     /// Fit the alarm's box in the view, not just the house.
     var fitsShield: Bool
     /// Nil shows the whole floor.
@@ -252,6 +252,11 @@ struct HouseCamera: Equatable {
         return part * part * (3 - 2 * part)
     }
 
+    private static func bounds(_ spots: [SIMD2<Float>]) -> (low: SIMD2<Float>, high: SIMD2<Float>) {
+        guard let first = spots.first else { return (.zero, .zero) }
+        return spots.reduce((first, first)) { (simd_min($0.0, $1), simd_max($0.1, $1)) }
+    }
+
     private static func direction(_ turn: Float, _ tilt: Float) -> SIMD3<Float> {
         SIMD3(sin(turn) * cos(tilt), sin(tilt), cos(turn) * cos(tilt))
     }
@@ -266,9 +271,16 @@ struct HouseCamera: Equatable {
         for _ in 0..<14 {
             let distance = (near + far) / 2
             let pose = HousePose(eye: middle + home * distance, target: middle)
-            let fits = corners.allSatisfy { corner in
-                guard let spot = pose.view(corner, size: size) else { return false }
-                return abs(spot.x) <= fill.x && abs(spot.y) <= fill.y
+            let spots = corners.compactMap { pose.view($0, size: size) }
+            let fits: Bool
+            if spots.count < corners.count {
+                fits = false
+            } else if shift == nil {
+                fits = spots.allSatisfy { abs($0.x) <= fill.x && abs($0.y) <= fill.y }
+            } else {
+                // It gets centered below, so only its size matters.
+                let (low, high) = Self.bounds(spots)
+                fits = high.x - low.x <= fill.x * 2 && high.y - low.y <= fill.y * 2
             }
             if fits { far = distance } else { near = distance }
         }
@@ -276,11 +288,16 @@ struct HouseCamera: Equatable {
         // is in the picture.
         let target = middle + SIMD3<Float>(0, -5, -11) * behind
         var pose = HousePose(eye: target + Self.direction(turn, tilt) * far * zoom * (1 + 0.12 * behind), target: target)
-        guard size.width > 0, size.height > 0 else { return pose }
+        guard var aside = shift, size.width > 0, size.height > 0 else { return pose }
+        // Near things look bigger, so the middle of the house isn't the middle
+        // of its picture.
+        let homePose = HousePose(eye: middle + home * far, target: middle)
+        let (low, high) = Self.bounds(corners.compactMap { homePose.view($0, size: size) })
+        aside -= (low + high) / 2
         // Stepping the camera aside moves the house the other way.
         let half = tan(HousePose.fieldOfView * .pi / 360) * pose.distance
         let (right, up, _) = pose.axes
-        let step = right * (shift.x * half * Float(size.width / size.height)) + up * (shift.y * half)
+        let step = right * (aside.x * half * Float(size.width / size.height)) + up * (aside.y * half)
         pose.eye -= step
         pose.target -= step
         // Never down in the lawn, which would hide the house.
