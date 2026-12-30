@@ -36,6 +36,7 @@ struct RootView: View {
                 #else
                 guard scenePhase == .active else { return }
                 sheetArea = nil
+                showingSettings = false
                 tab = homeStyle == .house ? .home : .cameras
                 #endif
             }
