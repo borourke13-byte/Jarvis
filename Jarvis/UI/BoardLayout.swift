@@ -34,7 +34,7 @@ final class BoardArrangement {
            let data = Data(base64Encoded: text),
            (try? JSONDecoder().decode([TileConfig].self, from: data)) != nil {
             UserDefaults.standard.set(data, forKey: Self.key)
-            for done in ["jarvis.board.camerasRestored.v1", "jarvis.board.petsSize.v2"] {
+            for done in ["jarvis.board.camerasRestored.v1", "jarvis.board.petsSize.v2", "jarvis.board.appliances.v1"] {
                 UserDefaults.standard.set(true, forKey: done)
             }
         }
@@ -74,6 +74,19 @@ final class BoardArrangement {
                 save()
             }
             UserDefaults.standard.set(true, forKey: petsKey)
+        }
+        // One-time (Brian, 2026-12-31): the vacuum's tile became Appliances,
+        // with the stove. Same place, big enough for both pictures. (On an
+        // iPhone the board gives it just the height they need.)
+        let appliancesKey = "jarvis.board.appliances.v1"
+        if !UserDefaults.standard.bool(forKey: appliancesKey) {
+            if let index = tiles.firstIndex(where: { $0.areaName == Area.appliances.rawValue }) {
+                tiles[index].width = max(tiles[index].width, 2)
+                tiles[index].height = max(tiles[index].height, 2)
+                tiles[index].hidden = false
+                save()
+            }
+            UserDefaults.standard.set(true, forKey: appliancesKey)
         }
     }
 
@@ -125,7 +138,7 @@ final class BoardArrangement {
         var result = saved
         for area in Area.allCases where !offBoard.contains(area.rawValue)
             && !result.contains(where: { $0.areaName == area.rawValue }) {
-            result.append(TileConfig(areaName: area.rawValue, width: area.span, height: 1, hidden: false))
+            result.append(TileConfig(areaName: area.rawValue, width: area.span, height: area.rows, hidden: false))
         }
         return result
     }

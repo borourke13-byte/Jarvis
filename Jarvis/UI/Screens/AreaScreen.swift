@@ -41,7 +41,7 @@ struct AreaScreen: View {
         case .calendar: CalendarScreen()
         case .cars: GarageScreen()
         case .family: FamilyScreen()
-        case .vacuum: VacuumScreen()
+        case .appliances: AppliancesScreen()
         case .pets: PetsScreen()
         }
     }

@@ -94,7 +94,7 @@ struct BoardTile: View {
         case .calendar: CalendarTile()
         case .cars: GarageTile()
         case .family: FamilyTile()
-        case .vacuum: VacuumTile()
+        case .appliances: AppliancesTile()
         case .pets: PetsTile()
         }
     }
@@ -126,10 +126,8 @@ enum TileStatus {
             if !Pets.haloAlerts(hub).isEmpty { return Theme.alert }
             guard let robot = Pets.litterRobot(hub) else { return nil }
             return Pets.robotNeedsAttention(hub, robot) ? Theme.alert : nil
-        case .vacuum:
-            guard let vacuum = Vacuum.device(hub) else { return nil }
-            if Vacuum.problem(hub, vacuum) != nil { return Theme.alert }
-            return Vacuum.isCleaning(hub, vacuum) ? Theme.good : nil
+        case .appliances:
+            return Appliances.glow(hub)
         default:
             return nil
         }
@@ -150,6 +148,8 @@ enum TileStatus {
             if players.contains(where: { $0.state == "playing" }) { return "Playing" }
             let on = players.filter { MediaText.isActive($0) }.count
             return on == 0 ? nil : "\(on) on"
+        case .appliances:
+            return Appliances.status(hub)
         default:
             return nil
         }

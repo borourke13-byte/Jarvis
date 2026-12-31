@@ -127,6 +127,8 @@ enum VoiceBridge {
         let readOnly = ["sensor", "binary_sensor", "device_tracker", "image", "event", "calendar", "weather"]
         let guarded = ["mbapi2020", "uconnect", "rainbird", "halo_collar", "myq", "tryfi", "litterrobot"]
         if guarded.contains(platform) && !readOnly.contains(domain) { return true }
+        // The stove: nothing that could set or start the oven by voice. Its lamp is fine.
+        if platform == Stove.platform && !readOnly.contains(domain) && !["switch", "light"].contains(domain) { return true }
         if !readOnly.contains(domain),
            ["whistle", "recall", "engine", "remote_start", "horn", "lost_mode"].contains(where: { id.contains($0) }) { return true }
         return false

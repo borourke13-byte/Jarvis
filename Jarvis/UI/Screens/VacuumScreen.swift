@@ -14,6 +14,7 @@ enum Vacuum {
     }
 
     static func device(_ hub: HubStore) -> HubEntity? {
+        if let sample = Stove.sampleVacuum(hub) { return sample }
         let vacuums = all(hub)
         let tapo = vacuums.first { hub.platforms[$0.entityId] == "tapo_rv30" }
         if let tapo, !tapo.isOffline { return tapo }
@@ -171,161 +172,23 @@ struct VacuumMap: View {
     }
 }
 
-struct VacuumTile: View {
-    @Environment(HubStore.self) private var hub
-    @Environment(\.tileSize) private var size
-
-    var body: some View {
-        if let vacuum = Vacuum.device(hub) {
-            let cleaning = Vacuum.isCleaning(hub, vacuum)
-            let showMap = size.height >= 2 || size.width >= 2
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(Vacuum.status(hub, vacuum))
-                        .font(.headline)
-                        .foregroundStyle(cleaning ? Theme.good : Theme.text)
-                        .lineLimit(1)
-                    if let problem = Vacuum.problem(hub, vacuum) {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(Theme.alert)
-                            .lineLimit(2)
-                    } else if let progress = Vacuum.progress(hub, vacuum) {
-                        ProgressView(value: Double(progress), total: 100)
-                            .tint(Theme.good)
-                        Text("\(progress)% done\(Vacuum.room(hub, vacuum).map { " · \($0)" } ?? "")")
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondary)
-                            .lineLimit(1)
-                    } else if let battery = Vacuum.battery(hub, vacuum) {
-                        Label("\(battery)%", systemImage: "battery.75percent")
-                            .font(.caption)
-                            .foregroundStyle(Theme.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    HStack(alignment: .top, spacing: 12) {
-                        if cleaning, Vacuum.supports(vacuum, Vacuum.pauseBit) {
-                            labeled("pause.fill", "Pause") {
-                                await hub.call("vacuum", "pause", entity: vacuum.entityId)
-                            }
-                        } else {
-                            labeled("play.fill", "Start", tint: Theme.good.opacity(0.3)) {
-                                await hub.call("vacuum", "start", entity: vacuum.entityId)
-                            }
-                        }
-                        if Vacuum.supports(vacuum, Vacuum.dockBit) {
-                            labeled("house.fill", "Dock") {
-                                await hub.call("vacuum", "return_to_base", entity: vacuum.entityId)
-                            }
-                        }
-                    }
-                    .disabled(vacuum.isOffline)
-                }
-                if showMap, let map = Vacuum.map(hub, vacuum) {
-                    VacuumMap(image: map)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-        } else {
-            QuietTile(text: "Robot vacuum isn't on the hub yet")
-        }
-    }
-
-    /// A round button with its word underneath (Brian, 2026-12-27).
-    private func labeled(_ symbol: String, _ label: String, tint: Color = Theme.raised,
-                         action: @escaping () async -> Void) -> some View {
-        VStack(spacing: 3) {
-            RoundButton(symbol: symbol, label: label, size: 36, tint: tint) { Task { await action() } }
-            Text(label)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
-        }
-    }
-}
-
+/// The vacuum's part of the Appliances page.
 struct VacuumScreen: View {
     @Environment(HubStore.self) private var hub
 
     var body: some View {
         if let vacuum = Vacuum.device(hub) {
-            let cleaning = Vacuum.isCleaning(hub, vacuum)
-            Panel(padding: 22) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 14) {
-                        Image(systemName: Vacuum.filledSymbol)
-                            .font(.system(size: 40))
-                            .foregroundStyle(cleaning ? Theme.good : Theme.secondary)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(Vacuum.status(hub, vacuum))
-                                .font(.title2.weight(.semibold))
-                                .foregroundStyle(Theme.text)
-                            if let battery = Vacuum.battery(hub, vacuum) {
-                                Text("Battery \(battery)%")
-                                    .foregroundStyle(Theme.secondary)
-                            }
-                        }
-                        Spacer()
-                        if vacuum.isOffline { OfflineBadge() }
-                    }
-                    if let progress = Vacuum.progress(hub, vacuum) {
-                        ProgressView(value: Double(progress), total: 100).tint(Theme.good)
-                        Text("\(progress)% done\(Vacuum.room(hub, vacuum).map { " · now in \($0)" } ?? "")")
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.secondary)
-                    }
-                    if let problem = Vacuum.problem(hub, vacuum) {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(Theme.alert)
-                    }
-                }
-            }
-            if let map = Vacuum.map(hub, vacuum) {
-                SectionTitle(text: cleaning ? "Live map" : "Map")
-                Panel(padding: 12) {
-                    VacuumMap(image: map)
-                        .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 460)
-                }
-            }
-            SectionTitle(text: "Controls")
             Panel {
-                HStack(spacing: 18) {
-                    control("play.fill", "Start", tint: Theme.good.opacity(0.3), show: !cleaning) {
-                        await hub.call("vacuum", "start", entity: vacuum.entityId)
+                VStack(alignment: .leading, spacing: 14) {
+                    summary(vacuum)
+                    if let map = Vacuum.map(hub, vacuum) {
+                        VacuumMap(image: map)
+                            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 460)
                     }
-                    control("pause.fill", "Pause", show: cleaning && Vacuum.supports(vacuum, Vacuum.pauseBit)) {
-                        await hub.call("vacuum", "pause", entity: vacuum.entityId)
-                    }
-                    control("stop.fill", "Stop", show: Vacuum.supports(vacuum, Vacuum.stopBit)) {
-                        await hub.call("vacuum", "stop", entity: vacuum.entityId)
-                    }
-                    control("house.fill", "Dock", show: Vacuum.supports(vacuum, Vacuum.dockBit)) {
-                        await hub.call("vacuum", "return_to_base", entity: vacuum.entityId)
-                    }
-                    control("speaker.wave.2.fill", "Find it", show: Vacuum.supports(vacuum, Vacuum.locateBit)) {
-                        await hub.call("vacuum", "locate", entity: vacuum.entityId)
-                    }
-                }
-                .disabled(vacuum.isOffline)
-            }
-            settings(vacuum)
-            history(vacuum)
-            let consumables = Vacuum.consumables(hub, vacuum)
-            if !consumables.isEmpty {
-                SectionTitle(text: "Parts")
-                Panel {
-                    VStack(spacing: 10) {
-                        ForEach(consumables) { part in
-                            let used = part["percent_used"]?.double ?? 0
-                            HStack {
-                                Text(Vacuum.shortName(part)).foregroundStyle(Theme.text)
-                                Spacer()
-                                Text("\(Int((Vacuum.number(part) ?? 0).rounded())) h left")
-                                    .foregroundStyle(used >= 90 ? Theme.alert : Theme.secondary)
-                            }
-                            .font(.subheadline)
-                        }
-                    }
+                    controls(vacuum)
+                    settings(vacuum)
+                    history(vacuum)
+                    consumables(vacuum)
                 }
             }
             Text(Vacuum.isTapo(hub, vacuum)
@@ -341,6 +204,56 @@ struct VacuumScreen: View {
         }
     }
 
+    @ViewBuilder
+    private func summary(_ vacuum: HubEntity) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: Vacuum.filledSymbol)
+                .font(.system(size: 34))
+                .foregroundStyle(Vacuum.isCleaning(hub, vacuum) ? Theme.good : Theme.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Vacuum.status(hub, vacuum))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(Theme.text)
+                if let battery = Vacuum.battery(hub, vacuum) {
+                    Text("Battery \(battery)%")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            if vacuum.isOffline { OfflineBadge() }
+        }
+        if let progress = Vacuum.progress(hub, vacuum) {
+            ProgressView(value: Double(progress), total: 100).tint(Theme.good)
+            Text("\(progress)% done\(Vacuum.room(hub, vacuum).map { " · now in \($0)" } ?? "")")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
+        }
+        if let problem = Vacuum.problem(hub, vacuum) {
+            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.alert)
+        }
+    }
+
+    private func controls(_ vacuum: HubEntity) -> some View {
+        let cleaning = Vacuum.isCleaning(hub, vacuum)
+        return PillRows(spacing: 10) {
+            if !cleaning { control("play.fill", "Start", "start", vacuum) }
+            if cleaning && Vacuum.supports(vacuum, Vacuum.pauseBit) { control("pause.fill", "Pause", "pause", vacuum) }
+            if Vacuum.supports(vacuum, Vacuum.stopBit) { control("stop.fill", "Stop", "stop", vacuum) }
+            if Vacuum.supports(vacuum, Vacuum.dockBit) { control("house.fill", "Dock", "return_to_base", vacuum) }
+            if Vacuum.supports(vacuum, Vacuum.locateBit) { control("speaker.wave.2.fill", "Find it", "locate", vacuum) }
+        }
+        .disabled(vacuum.isOffline)
+        .opacity(vacuum.isOffline ? 0.5 : 1)
+    }
+
+    private func control(_ symbol: String, _ title: String, _ service: String, _ vacuum: HubEntity) -> some View {
+        PillButton(title: title, symbol: symbol) {
+            Task { await hub.call("vacuum", service, entity: vacuum.entityId) }
+        }
+    }
+
     /// Suction and water with the Tapo connector; Matter's combined clean
     /// mode otherwise.
     @ViewBuilder
@@ -348,27 +261,26 @@ struct VacuumScreen: View {
         let speeds = vacuum["fan_speed_list"]?.array?.compactMap(\.string) ?? []
         let water = Vacuum.part(hub, vacuum, domain: "select", suffix: "_water_level", platform: "tapo_rv30")
         let mode = Vacuum.part(hub, vacuum, domain: "select", suffix: "_clean_mode", platform: "matter")
-        if (Vacuum.supports(vacuum, Vacuum.fanSpeedBit) && !speeds.isEmpty) || water != nil {
-            SectionTitle(text: "Cleaning settings")
-            Panel {
-                VStack(alignment: .leading, spacing: 12) {
-                    if Vacuum.supports(vacuum, Vacuum.fanSpeedBit), !speeds.isEmpty {
-                        row("Suction") {
-                            Picker("Suction", selection: Binding(
-                                get: { vacuum["fan_speed"]?.string ?? "" },
-                                set: { speed in
-                                    Task { await hub.call("vacuum", "set_fan_speed", entity: vacuum.entityId, data: ["fan_speed": .string(speed)]) }
-                                }
-                            )) { ForEach(speeds, id: \.self) { Text($0).tag($0) } }
-                        }
+        let hasSuction = Vacuum.supports(vacuum, Vacuum.fanSpeedBit) && !speeds.isEmpty
+        if hasSuction || water != nil {
+            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                if hasSuction {
+                    row("Suction") {
+                        Picker("Suction", selection: Binding(
+                            get: { vacuum["fan_speed"]?.string ?? "" },
+                            set: { speed in
+                                Task { await hub.call("vacuum", "set_fan_speed", entity: vacuum.entityId, data: ["fan_speed": .string(speed)]) }
+                            }
+                        )) { ForEach(speeds, id: \.self) { Text($0).tag($0) } }
                     }
-                    if let water { selectRow("Mop water", water) }
                 }
-                .disabled(vacuum.isOffline)
+                if let water { selectRow("Mop water", water) }
             }
+            .disabled(vacuum.isOffline)
         } else if let mode {
-            SectionTitle(text: "Cleaning mode")
-            Panel { selectRow("Cleaning mode", mode).disabled(vacuum.isOffline) }
+            Divider()
+            selectRow("Cleaning mode", mode).disabled(vacuum.isOffline)
         }
     }
 
@@ -379,25 +291,44 @@ struct VacuumScreen: View {
         let hours = Vacuum.part(hub, vacuum, domain: "sensor", suffix: "_total_cleaning_time", platform: "tapo_rv30")
         let area = Vacuum.part(hub, vacuum, domain: "sensor", suffix: "_total_area_cleaned", platform: "tapo_rv30")
         if last != nil || runs != nil {
-            SectionTitle(text: "History")
-            Panel {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let last, let date = HubDate.parse(last.state) {
-                        let minutes = last["minutes"]?.double.map { " · \(Int($0.rounded())) min" } ?? ""
-                        let squareFeet = last["area_m2"]?.double.map { " · \(Int(($0 * 10.7639).rounded())) sq ft" } ?? ""
-                        Text("Last clean \(date.formatted(date: .abbreviated, time: .shortened))\(minutes)\(squareFeet)")
-                    }
-                    let totals = [
-                        runs.map { "\($0.state) cleans" },
-                        hours.flatMap { Vacuum.number($0) }.map { String(format: "%.1f hours", $0) },
-                        area.map { "\($0.state) \(($0["unit_of_measurement"]?.string ?? "").replacingOccurrences(of: "ft²", with: "sq ft"))" },
-                    ].compactMap { $0 }
-                    if !totals.isEmpty {
-                        Text("In all: " + totals.joined(separator: " · "))
-                    }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                if let last, let date = HubDate.parse(last.state) {
+                    let minutes = last["minutes"]?.double.map { " · \(Int($0.rounded())) min" } ?? ""
+                    let squareFeet = last["area_m2"]?.double.map { " · \(Int(($0 * 10.7639).rounded())) sq ft" } ?? ""
+                    Text("Last clean \(date.formatted(date: .abbreviated, time: .shortened))\(minutes)\(squareFeet)")
                 }
-                .font(.subheadline)
-                .foregroundStyle(Theme.secondary)
+                let totals = [
+                    runs.map { "\($0.state) cleans" },
+                    hours.flatMap { Vacuum.number($0) }.map { String(format: "%.1f hours", $0) },
+                    area.map { "\($0.state) \(($0["unit_of_measurement"]?.string ?? "").replacingOccurrences(of: "ft²", with: "sq ft"))" },
+                ].compactMap { $0 }
+                if !totals.isEmpty {
+                    Text("In all: " + totals.joined(separator: " · "))
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondary)
+        }
+    }
+
+    /// Parts that wear out, with the hours they have left.
+    @ViewBuilder
+    private func consumables(_ vacuum: HubEntity) -> some View {
+        let consumables = Vacuum.consumables(hub, vacuum)
+        if !consumables.isEmpty {
+            Divider()
+            VStack(spacing: 10) {
+                ForEach(consumables) { part in
+                    let used = part["percent_used"]?.double ?? 0
+                    HStack {
+                        Text(Vacuum.shortName(part)).foregroundStyle(Theme.text)
+                        Spacer()
+                        Text("\(Int((Vacuum.number(part) ?? 0).rounded())) h left")
+                            .foregroundStyle(used >= 90 ? Theme.alert : Theme.secondary)
+                    }
+                    .font(.subheadline)
+                }
             }
         }
     }
@@ -419,17 +350,6 @@ struct VacuumScreen: View {
                     Task { await hub.call("select", "select_option", entity: select.entityId, data: ["option": .string(choice)]) }
                 }
             )) { ForEach(options, id: \.self) { Text($0.prefix(1).uppercased() + $0.dropFirst()).tag($0) } }
-        }
-    }
-
-    @ViewBuilder
-    private func control(_ symbol: String, _ label: String, tint: Color = Theme.raised, show: Bool,
-                         action: @escaping () async -> Void) -> some View {
-        if show {
-            VStack(spacing: 6) {
-                RoundButton(symbol: symbol, label: label, tint: tint) { Task { await action() } }
-                Text(label).font(.caption).foregroundStyle(Theme.secondary)
-            }
         }
     }
 }
