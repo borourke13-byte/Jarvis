@@ -154,6 +154,19 @@ enum Cars {
             .sorted { $0.name < $1.name }
     }
 
+    /// A picture for a remote command's button, from its id.
+    static func commandSymbol(_ command: HubEntity) -> String {
+        let id = command.entityId
+        if id.contains("horn") { return "speaker.wave.2.fill" }
+        if id.contains("signal_position") || id.contains("light") { return "headlight.high.beam.fill" }
+        if id.contains("picture") { return "camera.fill" }
+        if id.contains("preclimate") || id.contains("climate") || id.contains("comfort") { return "fan.fill" }
+        if id.contains("alarm") { return "bell.slash.fill" }
+        if id.contains("window") || id.contains("ventilat") { return "wind" }
+        if id.contains("trunk") || id.contains("tailgate") || id.contains("liftgate") { return "car.side.rear.open.fill" }
+        return "car.fill"
+    }
+
     /// The Mercedes' VIN, which MercedesME 2020 puts on every entity it makes
     /// and needs for engine start and stop. Never shown on screen.
     static func mercedesVin(_ hub: HubStore, _ vehicle: HubEntity) -> String? {
@@ -729,15 +742,17 @@ struct CarPanel: View {
                     .opacity(sending == nil ? 1 : 0.5)
                 }
                 if !commands.isEmpty {
-                    HStack(spacing: 12) {
+                    // The same pills as Lock and Start engine (Brian,
+                    // 2026-12-31), on as many rows as they need.
+                    PillRows(spacing: 12) {
                         ForEach(commands) { command in
-                            Button(Cars.partName(hub, vehicle, command)) {
+                            lockButton(Cars.partName(hub, vehicle, command), Cars.commandSymbol(command), lit: false, tint: Theme.accent) {
                                 confirming = command
                             }
-                            .buttonStyle(.bordered)
-                            .disabled(sending != nil)
                         }
                     }
+                    .disabled(sending != nil)
+                    .opacity(sending == nil ? 1 : 0.5)
                 }
                 if let sending {
                     HStack(spacing: 8) {
@@ -837,6 +852,42 @@ struct CarPanel: View {
     }
 }
 
+/// Buttons side by side, each at its own width, going on to the next row
+/// when one doesn't fit.
+struct PillRows: Layout {
+    var spacing: CGFloat = 12
+
+    private func arrange(_ subviews: Subviews, in width: CGFloat) -> (spots: [CGRect], size: CGSize) {
+        var spots: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            spots.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (spots, CGSize(width: widest, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, in: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, spot) in zip(subviews, arrange(subviews, in: bounds.width).spots) {
+            subview.place(at: CGPoint(x: bounds.minX + spot.minX, y: bounds.minY + spot.minY),
+                          anchor: .topLeading, proposal: ProposedViewSize(spot.size))
+        }
+    }
+}
+
 /// Pictures of the cars chosen on this device, kept in Application Support.
 enum CarPictures {
     private static var folder: URL? {
@@ -899,6 +950,7 @@ extension CarPanel {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.body.weight(lit ? .semibold : .regular))
+                .lineLimit(1)
                 .padding(.horizontal, 14)
                 .frame(height: 34)
                 .foregroundStyle(lit ? Theme.ground : Theme.text)
