@@ -56,18 +56,21 @@ final class HouseFog {
     /// The house's own surfaces fade into the fog, so it meets the walls and
     /// the lawn without a line.
     private func cover(_ on: Bool) {
-        let noise = SCNMaterialProperty(contents: Self.noise as Any)
         for (material, isLawn) in surfaces {
             var modifiers = material.shaderModifiers ?? [:]
             modifiers[.fragment] = on ? (isLawn ? Self.lawnShader : Self.shader) : nil
             material.shaderModifiers = modifiers
             guard on else { continue }
-            material.setValue(noise, forKey: "fogNoise")
             material.setValue(NSNumber(value: Float(isMoving ? 1 : 0)), forKey: "fogMoves")
         }
     }
 
     // MARK: Banks
+
+    /// SceneKit mixes colors as light, and lays the result over the dark sky
+    /// behind the view, where a half-clear white shows far brighter than it did
+    /// in the mockup. Raising how solid the fog is to this power evens that out.
+    private static let whiteness = 2.3
 
     private static func chance(_ index: Int, _ kind: Int) -> Double {
         let value = sin(Double(index) * 12.9898 + Double(kind) * 78.233) * 43758.5453
@@ -87,7 +90,7 @@ final class HouseFog {
         }
         for index in 0..<30 {
             let width = 34 + Self.chance(index, 5) * 30
-            let height = width * (0.26 + Self.chance(index, 6) * 0.14)
+            let height = width * (0.2 + Self.chance(index, 6) * 0.12)
             let material = Self.glowing(Self.wisps[index % Self.wisps.count])
             tinted.append(material)
             let sheet = SCNPlane(width: width, height: height)
@@ -97,13 +100,13 @@ final class HouseFog {
             bank.renderingOrder = 4
             bank.constraints = [SCNBillboardConstraint()]
             let angle = Double(index) / 30 * 2 * .pi, away = 38 + Self.chance(index, 4) * 27
-            bank.simdPosition = SIMD3(Float(cos(angle) * away), Float(height / 2 + Self.chance(index, 3) * 5 - 0.5), Float(sin(angle) * away))
+            bank.simdPosition = SIMD3(Float(cos(angle) * away), Float(height / 2 + Self.chance(index, 3) * 3 - 0.5), Float(sin(angle) * away))
             let part = 0.5 + 0.5 * sin(Double(index) * 2.4)
-            bank.opacity = 0.32 + 0.36 * part
+            bank.opacity = pow(0.32 + 0.36 * part, Self.whiteness)
             if isMoving {
                 let seconds = 18 + Self.chance(index, 7) * 14
-                let thin = SCNAction.fadeOpacity(to: 0.32, duration: seconds)
-                let thick = SCNAction.fadeOpacity(to: 0.68, duration: seconds)
+                let thin = SCNAction.fadeOpacity(to: pow(0.32, Self.whiteness), duration: seconds)
+                let thick = SCNAction.fadeOpacity(to: pow(0.68, Self.whiteness), duration: seconds)
                 thin.timingMode = .easeInEaseOut
                 thick.timingMode = .easeInEaseOut
                 bank.runAction(.repeatForever(.sequence(index % 2 == 0 ? [thin, thick] : [thick, thin])))
@@ -170,30 +173,19 @@ final class HouseFog {
         )
     }
 
-    /// Smooth random hills between whole numbers. With `every`, they repeat.
-    private static func hills(_ x: Double, _ y: Double, seed: Int, every: Int? = nil) -> Double {
+    /// Smooth random hills between whole numbers.
+    private static func hills(_ x: Double, _ y: Double, seed: Int) -> Double {
         let left = x.rounded(.down), top = y.rounded(.down)
         var across = x - left, down = y - top
         across *= across * (3 - 2 * across)
         down *= down * (3 - 2 * down)
         func corner(_ stepX: Int, _ stepY: Int) -> Double {
-            var column = Int(left) + stepX, row = Int(top) + stepY
-            if let every { (column, row) = (column % every, row % every) }
-            let value = sin(Double(column) * 127.1 + Double(row) * 311.7 + Double(seed) * 74.7) * 43758.5453
+            let value = sin((left + Double(stepX)) * 127.1 + (top + Double(stepY)) * 311.7 + Double(seed) * 74.7) * 43758.5453
             return value - value.rounded(.down)
         }
         let upper = corner(0, 0) * (1 - across) + corner(1, 0) * across
         let lower = corner(0, 1) * (1 - across) + corner(1, 1) * across
         return upper * (1 - down) + lower * down
-    }
-
-    /// Thick and thin places, tiled over the whole yard. Kept in the picture's
-    /// see-through part, which no color setting changes.
-    private static let noise = picture(width: 256, height: 256) { column, row in
-        let x = Double(column) / 256, y = Double(row) / 256
-        return hills(x * 8, y * 8, seed: 1, every: 8) * 0.55
-            + hills(x * 16, y * 16, seed: 2, every: 16) * 0.3
-            + hills(x * 32, y * 32, seed: 3, every: 32) * 0.15
     }
 
     private static let wisps: [CGImage?] = (1...4).map { seed in
@@ -203,9 +195,7 @@ final class HouseFog {
             let across = x / 128 - 1, down = y / 64 - 1
             let edge = max(0, 1 - hypot(across, down * (down < 0 ? 1 : 1.25)))
             let level = min(max((shape - 0.6 + edge * 0.8) * 1.45, 0), 1) * min(1, edge * 3)
-            // SceneKit mixes colors as light, where white covers more than it
-            // did in the mockup.
-            return pow(level * level * (3 - 2 * level), 1.6)
+            return pow(level * level * (3 - 2 * level), whiteness)
         }
     }
 
@@ -215,7 +205,6 @@ final class HouseFog {
     #pragma arguments
     float3 fogTint;
     float fogMoves;
-    texture2d<float, access::sample> fogNoise;
     #pragma body
     \(thicken)
     """
@@ -225,22 +214,36 @@ final class HouseFog {
     #pragma arguments
     float3 fogTint;
     float fogMoves;
-    texture2d<float, access::sample> fogNoise;
     #pragma body
     \(thicken)
-    _output.color *= 1.0 - smoothstep(42.0, 62.0, length(fogAt.xz));
+    float fogEdge = 1.0 - smoothstep(42.0, 62.0, length(fogAt.xz));
+    _output.color.rgb *= pow(fogEdge, 2.2);
+    _output.color.a *= fogEdge;
     """
 
     /// Mixed the way the eye sees brightness (the powers of 2.2), to match the
     /// mockup.
     private static let thicken = """
-    constexpr sampler fogSampler(coord::normalized, address::repeat, filter::linear);
     float3 fogAt = (scn_frame.inverseViewTransform * float4(_surface.position, 1.0)).xyz;
     float3 fogEye = (scn_frame.inverseViewTransform * float4(0.0, 0.0, 0.0, 1.0)).xyz;
     float fogTime = fogMoves * scn_frame.time;
-    float2 fogSpot = float2(fogAt.x * 0.045 + fogAt.y * 0.06, fogAt.z * 0.045 + fogAt.y * 0.07) / 8.0;
-    fogSpot += float2(-fract(fogTime * 0.00625), fract(fogTime * 0.0025));
-    float fogBank = smoothstep(0.28, 0.72, fogNoise.sample(fogSampler, fogSpot).a);
+    float2 fogSpot = float2(fogAt.x * 0.045 + fogAt.y * 0.06, fogAt.z * 0.045 + fogAt.y * 0.07);
+    fogSpot += 64.0 * float2(-fract(fogTime * 0.05 / 64.0), fract(fogTime * 0.02 / 64.0));
+    float fogSum = 0.0;
+    float fogShare = 0.571;
+    for (int fogStep = 0; fogStep < 3; fogStep++) {
+        float2 fogCell = floor(fogSpot);
+        float2 fogPart = fogSpot - fogCell;
+        fogPart = fogPart * fogPart * (3.0 - 2.0 * fogPart);
+        float2 fogNear = fogCell - 64.0 * floor(fogCell / 64.0);
+        float2 fogNext = fogCell + 1.0 - 64.0 * floor((fogCell + 1.0) / 64.0);
+        float4 fogSeed = float4(fogNear.x, fogNext.x, fogNear.x, fogNext.x) * 127.1 + float4(fogNear.y, fogNear.y, fogNext.y, fogNext.y) * 311.7;
+        float4 fogHills = fract(sin(fogSeed) * 43758.5453);
+        fogSum += fogShare * mix(mix(fogHills.x, fogHills.y, fogPart.x), mix(fogHills.z, fogHills.w, fogPart.x), fogPart.y);
+        fogSpot *= 2.0;
+        fogShare *= 0.5;
+    }
+    float fogBank = smoothstep(0.28, 0.72, fogSum);
     float fogLow = exp(-max(fogAt.y, 0.0) / (5.0 + 9.0 * fogBank));
     float fogFar = smoothstep(-45.0, 60.0, -_surface.position.z - length(fogEye - float3(0.0, 6.0, 0.0)));
     float fogThick = clamp(fogLow * (0.3 + 0.68 * fogBank) * (0.55 + 0.75 * fogFar) + fogFar * fogFar * 0.42 * (0.5 + 0.5 * fogBank), 0.0, 0.97);
