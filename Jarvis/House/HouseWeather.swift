@@ -4,27 +4,35 @@ import SwiftUI
 /// The weather you can see around the house (Brian, 2026-12-29): falling rain
 /// or snow, snow lying on whatever faces the sky while it snows, and wet
 /// concrete. Only on the outside view, and only from the hub's real weather.
-/// Fog is in HouseFog.
+/// Fog is in HouseFog, leaves in HouseLeaves, and the sun, moon and lightning
+/// in HouseSkyView.
 @MainActor
 final class HouseWeather {
     struct Kind: Equatable {
         var rain = false
         var heavy = false
         var snow = false
+        /// Very light snow: a few flakes, and none of it stays on the ground.
+        var flurries = false
         var fog = false
+        var wind = false
+        var storm = false
 
-        var falls: Bool { rain || snow }
-        var isClear: Bool { !rain && !snow && !fog }
+        /// Nothing in the picture moves.
+        var isStill: Bool { !rain && !snow && !flurries && !fog && !wind && !storm }
 
         /// `state` is the hub's word for the weather, such as "snowy".
         init(_ state: String?) {
             switch state ?? "" {
-            case "rainy", "lightning-rainy", "hail": rain = true
+            case "rainy", "hail": rain = true
+            case "lightning-rainy": (rain, storm) = (true, true)
+            case "lightning": storm = true
             case "pouring": (rain, heavy) = (true, true)
             case "snowy": snow = true
+            case "flurries": flurries = true
             case "snowy-rainy": (rain, snow) = (true, true)
             case "fog": fog = true
-            // "lightning" on its own is a storm without rain.
+            case "windy", "windy-variant": wind = true
             default: break
             }
         }
@@ -68,7 +76,7 @@ final class HouseWeather {
         }
         guard moves else { return }
         if kind.rain { add(Self.rain(heavy: kind.heavy), height: Self.top) }
-        if kind.snow { add(Self.snow(), height: Self.top) }
+        if kind.snow || kind.flurries { add(Self.snow(light: kind.flurries), height: Self.top) }
     }
 
     private func add(_ system: SCNParticleSystem, height: CGFloat) {
@@ -101,7 +109,7 @@ final class HouseWeather {
     }
 
     private static func rain(heavy: Bool) -> SCNParticleSystem {
-        let system = Self.system(Self.color(0xB9D6F2, 0.5), height: 1)
+        let system = Self.system(Self.color(0xB9D6F2, heavy ? 0.65 : 0.5), height: 1)
         let speed: CGFloat = 58
         system.emittingDirection = SCNVector3(-0.07, -1, 0)
         system.particleVelocity = speed
@@ -113,14 +121,14 @@ final class HouseWeather {
         return system
     }
 
-    private static func snow() -> SCNParticleSystem {
+    private static func snow(light: Bool) -> SCNParticleSystem {
         let system = Self.system(Self.color(0xFFFFFF, 0.95), height: 1)
         let speed: CGFloat = 5
         system.emittingDirection = SCNVector3(0, -1, 0)
         system.spreadingAngle = 14
         system.particleVelocity = speed
         system.particleLifeSpan = top / speed
-        system.birthRate = 160
+        system.birthRate = light ? 16 : 160
         system.particleSize = 0.28
         system.particleSizeVariation = 0.12
         system.warmupDuration = Double(top / speed)

@@ -25,6 +25,8 @@ struct HouseScreen: View {
     /// How much of the picture the bars above and below it cover.
     @State private var topBars: CGFloat = 0
     @State private var bottomBars: CGFloat = 0
+    /// Lightning going on right now.
+    @State private var strike: HouseStrike?
 
     /// How long the garage door may stand open before the house brings it up.
     private static let openTooLong: TimeInterval = 10 * 60
@@ -36,7 +38,12 @@ struct HouseScreen: View {
             GeometryReader { space in
                 let wide = space.size.width > 700
                 let look = House.look(hub, floor: floor, at: clock.date)
+                let storms = floor == .out && look.sky?.falling.storm == true && !reduceMotion && scenePhase == .active
                 ZStack {
+                    // Behind the house, which hides what it stands in front of.
+                    if floor == .out, topBars > 0, let sky = look.sky {
+                        HouseSkyView(sky: sky, strike: strike, reduceMotion: reduceMotion, top: topBars, wide: wide)
+                    }
                     HouseStage(pose: view(in: space.size, wide: wide).pose(in: space.size)) { pose in
                         picture(plan, look: look, pose: pose, in: space.size, wide: wide)
                         names(plan, pose: pose, in: space.size, wide: wide)
@@ -47,6 +54,7 @@ struct HouseScreen: View {
                 .onChange(of: clock.date, initial: true) { notice(plan, wide: wide) }
                 .onChange(of: hub.doorbellRing) { notice(plan, wide: wide) }
                 .onChange(of: scenePhase) { notice(plan, wide: wide) }
+                .task(id: storms) { await thunder(storms) }
             }
             }
             .background(DuskBackdrop())
@@ -186,6 +194,22 @@ struct HouseScreen: View {
         go(.out, .garageDoor, panel: .garageOpen, wide: wide)
     }
 
+    /// Lightning every 6 to 14 seconds for as long as the storm is in view.
+    private func thunder(_ storms: Bool) async {
+        strike = nil
+        guard storms else { return }
+        var pause = 1.0
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(pause))
+            guard !Task.isCancelled else { return }
+            strike = HouseStrike()
+            try? await Task.sleep(for: .seconds(HouseStrike.length))
+            guard !Task.isCancelled else { return }
+            strike = nil
+            pause = .random(in: 6...14)
+        }
+    }
+
     // MARK: The picture
 
     /// The camera as shown: it steps back a little while the alarm's box is
@@ -202,6 +226,7 @@ struct HouseScreen: View {
         let scene = HouseSceneView(
             look: look, pose: pose,
             moves: !reduceMotion && scenePhase != .background,
+            strike: strike,
             onDrag: { camera.drag(by: $0) }, onZoom: { camera.zoom(by: $0) },
             onTap: { tap($0, plan, pose: pose, in: size, wide: wide) }
         )
