@@ -129,7 +129,7 @@ struct Stove {
     /// For VoiceOver, in place of the drawing.
     var spoken: String {
         let lit = litBurners.sorted().compactMap { Self.burnerNames[$0]?.lowercased() }
-        let burners = lit.isEmpty ? (burnerWords ?? "burners off") : "\(lit.joined(separator: " and ")) burner on"
+        let burners = lit.isEmpty ? (burnerWords ?? "burners off") : "\(lit.joined(separator: " and ")) \(lit.count == 1 ? "burner" : "burners") on"
         return isOffline ? "Gas stove, offline" : "Gas stove, oven \(ovenOn ? "on" : "off"), \(burners)"
     }
 
