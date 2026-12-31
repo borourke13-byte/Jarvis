@@ -33,12 +33,16 @@ struct HouseSkyView: View {
     let top: CGFloat
     let wide: Bool
 
+    /// The sun's and moon's height on a phone with a little space around it,
+    /// which the house leaves free.
+    static let room: CGFloat = 70
+
     private var size: CGFloat { wide ? 92 : 62 }
 
     var body: some View {
         GeometryReader { space in
             let spot = CGPoint(
-                x: space.size.width - (wide ? space.size.width * 0.08 : 64) - size / 2,
+                x: space.size.width - (wide ? space.size.width * 0.08 : 80) - size / 2,
                 y: top + (wide ? 8 : 4) + size / 2
             )
             ZStack {

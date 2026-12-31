@@ -44,7 +44,7 @@ struct HouseScreen: View {
                     if floor == .out, topBars > 0, let sky = look.sky {
                         HouseSkyView(sky: sky, strike: strike, reduceMotion: reduceMotion, top: topBars, wide: wide)
                     }
-                    HouseStage(pose: view(in: space.size, wide: wide).pose(in: space.size)) { pose in
+                    HouseStage(pose: view(in: space.size, wide: wide, sky: look.sky).pose(in: space.size)) { pose in
                         picture(plan, look: look, pose: pose, in: space.size, wide: wide)
                         names(plan, pose: pose, in: space.size, wide: wide)
                         pins(plan, pose: pose, in: space.size, wide: wide)
@@ -213,12 +213,15 @@ struct HouseScreen: View {
     // MARK: The picture
 
     /// The camera as shown: it steps back a little while the alarm's box is
-    /// up, and keeps the house clear of the bars and the panel.
-    private func view(in size: CGSize, wide: Bool) -> HouseCamera {
+    /// up, and keeps the house clear of the bars, the panel and, on a phone,
+    /// the sun or moon above the roof.
+    private func view(in size: CGSize, wide: Bool, sky: HouseSky?) -> HouseCamera {
         var view = camera
         view.fitsShield = House.shield(hub) != nil
         let side = wide && panel != nil ? Self.panelWidth + 16 : 0
-        view.keepClear(EdgeInsets(top: topBars, leading: 0, bottom: bottomBars, trailing: side), in: size)
+        let hangs = !wide && floor == .out && focus == nil && panel == nil && sky?.hanging != nil
+        let above = topBars + (hangs ? HouseSkyView.room : 0)
+        view.keepClear(EdgeInsets(top: above, leading: 0, bottom: bottomBars, trailing: side), in: size)
         return view
     }
 
