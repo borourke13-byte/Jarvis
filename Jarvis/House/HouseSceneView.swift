@@ -329,6 +329,7 @@ final class HouseScene {
     private let sunNode = SCNNode()
     private let shield = HouseShield()
     private let weather = HouseWeather()
+    private let fog = HouseFog()
 
     private static let lampCount = 6
 
@@ -343,6 +344,7 @@ final class HouseScene {
         addLights()
         scene.rootNode.addChildNode(shield.node)
         scene.rootNode.addChildNode(weather.node)
+        scene.rootNode.addChildNode(fog.node)
         guard let plan = HousePlan.shared else { return }
         for floor in HouseFloor.allCases {
             let node = SCNNode()
@@ -359,6 +361,9 @@ final class HouseScene {
                 weather.cover(material, most: most)
             }
             let role = part.color == "35503a" ? "lawn" : part.role
+            if floor == .out, let material = node.geometry?.firstMaterial {
+                fog.gather(on: material, isLawn: role == "lawn")
+            }
             if !role.isEmpty { roles[role, default: []].append(node) }
         }
         for room in plan.rooms {
@@ -383,19 +388,6 @@ final class HouseScene {
         }
     }
 
-    /// Fog thickens with distance, measured from the camera, so it's set again
-    /// whenever the camera moves.
-    private func haze(_ sky: HouseSky?, distance: Float) {
-        guard let sky, sky.falling.fog else {
-            scene.fogEndDistance = 0
-            return
-        }
-        scene.fogColor = Self.blend(0x2A3442, 0xB4BEC8, sky.day)
-        scene.fogDensityExponent = 1
-        scene.fogStartDistance = CGFloat(max(1, distance - 75))
-        scene.fogEndDistance = CGFloat(distance + 50)
-    }
-
     func update(_ look: HouseLook, pose: HousePose, moves: Bool) {
         // No easing: the pins move at once, so the picture must too.
         SCNTransaction.begin()
@@ -404,8 +396,8 @@ final class HouseScene {
         cameraNode.simdPosition = pose.eye
         cameraNode.simdOrientation = pose.orientation
         let sky = look.floor == .out ? look.sky : nil
-        haze(sky, distance: pose.distance)
-        weather.show(sky?.falling ?? HouseWeather.Kind(nil), moves: moves, fogColor: Self.blend(0x3A4654, 0xD0D8E0, sky?.day ?? 1))
+        weather.show(sky?.falling ?? HouseWeather.Kind(nil), moves: moves)
+        fog.show(sky?.falling.fog == true, day: sky?.day ?? 1, moves: moves)
         guard look != shown else { return }
         shown = look
         for (floor, node) in floors { node.isHidden = floor != look.floor }
