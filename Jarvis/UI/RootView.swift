@@ -73,6 +73,14 @@ struct RootView: View {
                 }
             }
             .task {
+                // How hard it's raining or snowing. Tried often, since the hub
+                // may still be connecting; it asks at most every 5 minutes.
+                while !Task.isCancelled {
+                    await StationReport.shared.refresh(hub)
+                    try? await Task.sleep(nanoseconds: 20 * 1_000_000_000)
+                }
+            }
+            .task {
                 // Breaking news and weather alerts pop up on the board, so
                 // they're checked all the time Jarvis is open.
                 while !Task.isCancelled {

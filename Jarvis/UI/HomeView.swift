@@ -155,9 +155,9 @@ struct HomeStrip: View {
     }
 
     private var weather: String {
-        guard let weather = hub.weatherEntity, !weather.isOffline else { return "Not reporting" }
+        guard let weather = hub.weatherEntity, let condition = hub.weatherCondition else { return "Not reporting" }
         // "28° - Fog" (Brian, 2026-12-31).
-        return "\(formatTemperature(weather["temperature"]?.double)) - \(WeatherText.condition(weather.state))"
+        return "\(formatTemperature(weather["temperature"]?.double)) - \(WeatherText.condition(condition))"
     }
 
     /// What's on now or next.

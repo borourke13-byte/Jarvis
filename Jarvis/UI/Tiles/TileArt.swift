@@ -141,6 +141,7 @@ struct WeatherBackdrop: View {
         case "rainy", "pouring": return .rain(heavy: condition == "pouring")
         case "lightning", "lightning-rainy": return .storm
         case "snowy": return .snow
+        case "flurries": return .flurries
         case "snowy-rainy", "hail": return .sleet
         case "sunny": return .sun
         case "cloudy", "partlycloudy", "fog", "windy", "windy-variant": return .clouds
@@ -149,7 +150,7 @@ struct WeatherBackdrop: View {
         }
     }
 
-    private enum Kind: Equatable { case rain(heavy: Bool), storm, snow, sleet, sun, clouds, stars, still }
+    private enum Kind: Equatable { case rain(heavy: Bool), storm, snow, flurries, sleet, sun, clouds, stars, still }
 
     var body: some View {
         Motion(active: kind != .still) { time in
@@ -164,6 +165,7 @@ struct WeatherBackdrop: View {
                         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white.opacity(0.18)))
                     }
                 case .snow: snow(&context, size, time, count: 40)
+                case .flurries: snow(&context, size, time, count: 9)
                 case .sleet:
                     rain(&context, size, time, count: 25)
                     snow(&context, size, time, count: 20)

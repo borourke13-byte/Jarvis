@@ -975,6 +975,14 @@ final class HubStore {
         return platforms[weather.entityId] == "nws"
     }
 
+    /// The weather now, in the hub's words, plus "flurries" for very light
+    /// snow and "pouring" for heavy rain, which the National Weather Service
+    /// connector doesn't tell apart. Nil while it isn't reporting.
+    var weatherCondition: String? {
+        guard let weather = weatherEntity, !weather.isOffline else { return nil }
+        return weatherIsNWS ? StationReport.shared.refine(weather.state) : weather.state
+    }
+
     func refreshForecast() async {
         guard let weather = weatherEntity else {
             forecast = []

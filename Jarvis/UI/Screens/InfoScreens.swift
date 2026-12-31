@@ -5,10 +5,13 @@ import MapKit
 
 /// The weather symbol, temperature and condition.
 struct WeatherNow: View {
+    @Environment(HubStore.self) private var hub
     let weather: HubEntity
+
     var body: some View {
+        let condition = hub.weatherCondition ?? weather.state
         HStack(spacing: 18) {
-            Image(systemName: WeatherText.symbol(weather.state))
+            Image(systemName: WeatherText.symbol(condition))
                 .symbolRenderingMode(.multicolor)
                 .font(.system(size: 56))
             VStack(alignment: .leading, spacing: 4) {
@@ -17,7 +20,7 @@ struct WeatherNow: View {
                     .fixedSize() // keep the degree sign on the number's line
                     .font(.system(size: 54, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.text)
-                Text(WeatherText.condition(weather.state))
+                Text(WeatherText.condition(condition))
                     .font(.title3)
                     .foregroundStyle(Theme.secondary)
             }

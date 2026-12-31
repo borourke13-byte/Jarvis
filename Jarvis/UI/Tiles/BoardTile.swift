@@ -52,7 +52,7 @@ struct BoardTile: View {
             ZStack(alignment: .topTrailing) {
                 TileSurface()
                 if area == .weather, let weather = hub.weatherEntity {
-                    WeatherBackdrop(condition: weather.state)
+                    WeatherBackdrop(condition: hub.weatherCondition ?? weather.state)
                 }
                 if area == .security {
                     SecurityWash()
@@ -961,15 +961,16 @@ struct WeatherTile: View {
     }
 
     private func now(_ weather: HubEntity) -> some View {
-            HStack(spacing: 14) {
-                Image(systemName: WeatherText.symbol(weather.state))
+            let condition = hub.weatherCondition ?? weather.state
+            return HStack(spacing: 14) {
+                Image(systemName: WeatherText.symbol(condition))
                     .symbolRenderingMode(.multicolor)
                     .font(.system(size: 40 * size.scale))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(formatTemperature(weather["temperature"]?.double))
                         .font(.system(size: 34 * size.scale, weight: .semibold, design: .rounded))
                         .foregroundStyle(Theme.text)
-                    Text(WeatherText.condition(weather.state))
+                    Text(WeatherText.condition(condition))
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
                     if size.isExpanded {
@@ -993,12 +994,19 @@ struct WeatherTile: View {
     }
 }
 
+@MainActor
 enum WeatherText {
+    /// In Brian's words (2026-12-31): Foggy, Heavy Rain, Flurries.
     static func condition(_ state: String) -> String {
         switch state {
         case "clear-night": return "Clear"
-        case "partlycloudy": return "Partly cloudy"
-        case "lightning-rainy": return "Thunderstorms"
+        case "partlycloudy": return "Partly Cloudy"
+        case "fog": return "Foggy"
+        case "pouring": return "Heavy Rain"
+        case "flurries": return "Flurries"
+        case "lightning", "lightning-rainy": return "Thunderstorms"
+        // Smoke, haze, heat and such: the station says which.
+        case "exceptional": return StationReport.shared.currentWords ?? "Unusual Weather"
         case "snowy-rainy": return "Sleet"
         case "windy-variant": return "Windy"
         default: return state.replacingOccurrences(of: "-", with: " ").capitalized
@@ -1014,7 +1022,7 @@ enum WeatherText {
         case "rainy": return "cloud.rain.fill"
         case "pouring": return "cloud.heavyrain.fill"
         case "lightning", "lightning-rainy": return "cloud.bolt.rain.fill"
-        case "snowy": return "cloud.snow.fill"
+        case "snowy", "flurries": return "cloud.snow.fill"
         case "snowy-rainy", "hail": return "cloud.sleet.fill"
         case "fog": return "cloud.fog.fill"
         case "windy", "windy-variant": return "wind"
