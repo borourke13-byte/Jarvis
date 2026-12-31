@@ -2,8 +2,9 @@ import SceneKit
 import SwiftUI
 
 /// The weather you can see around the house (Brian, 2026-12-29): falling rain
-/// or snow, snow lying on whatever faces the sky while it snows, wet concrete,
-/// and fog. Only on the outside view, and only from the hub's real weather.
+/// or snow, snow lying on whatever faces the sky while it snows, and wet
+/// concrete. Only on the outside view, and only from the hub's real weather.
+/// Fog is in HouseFog.
 @MainActor
 final class HouseWeather {
     struct Kind: Equatable {
@@ -48,9 +49,9 @@ final class HouseWeather {
         covered.append(material)
     }
 
-    /// `moves` is off for people who reduce motion: the snow on the ground and
-    /// the fog stay, and nothing falls or drifts.
-    func show(_ kind: Kind, moves: Bool, fogColor: Any) {
+    /// `moves` is off for people who reduce motion: the snow on the ground
+    /// stays, and nothing falls.
+    func show(_ kind: Kind, moves: Bool) {
         if kind != shown {
             for material in covered {
                 material.setValue(NSNumber(value: Float(kind.snow ? 1 : 0)), forKey: "snow")
@@ -68,7 +69,6 @@ final class HouseWeather {
         guard moves else { return }
         if kind.rain { add(Self.rain(heavy: kind.heavy), height: Self.top) }
         if kind.snow { add(Self.snow(), height: Self.top) }
-        if kind.fog { addMist(fogColor) }
     }
 
     private func add(_ system: SCNParticleSystem, height: CGFloat) {
@@ -81,48 +81,7 @@ final class HouseWeather {
         node.addChildNode(source)
     }
 
-    /// Soft patches that drift by and fade in and out. They're drawn over the
-    /// house without looking at depth: where a flat patch cut through a wall or
-    /// the lawn it left a hard line.
-    private func addMist(_ color: Any) {
-        for index in 0..<Self.patches.count {
-            let patch = Self.patches[index]
-            let sheet = SCNPlane(width: patch.width, height: patch.height)
-            let material = SCNMaterial()
-            material.lightingModel = .constant
-            material.diffuse.contents = Self.dot
-            material.multiply.contents = color
-            material.isDoubleSided = true
-            material.writesToDepthBuffer = false
-            material.readsFromDepthBuffer = false
-            sheet.materials = [material]
-            let child = SCNNode(geometry: sheet)
-            child.castsShadow = false
-            child.renderingOrder = 4
-            child.opacity = 0
-            child.constraints = [SCNBillboardConstraint()]
-            let start = SCNVector3(patch.x, patch.y, patch.z)
-            child.position = start
-            let pass = SCNAction.group([
-                .moveBy(x: 34, y: 0, z: 0, duration: 24),
-                .sequence([.fadeOpacity(to: 0.2, duration: 8), .wait(duration: 8), .fadeOpacity(to: 0, duration: 8)]),
-            ])
-            child.runAction(.sequence([
-                .wait(duration: Double(index % 6) * 4),
-                .repeatForever(.sequence([pass, .move(to: start, duration: 0)])),
-            ]))
-            node.addChildNode(child)
-        }
-    }
-
-    /// Where each patch of mist starts and how large it is, in feet.
-    private static let patches: [(x: CGFloat, y: CGFloat, z: CGFloat, width: CGFloat, height: CGFloat)] = [
-        (-52, 6, 26, 56, 15), (-20, 5, 34, 62, 13), (12, 7, 28, 54, 16), (-44, 9, -18, 60, 18),
-        (-8, 10, -26, 64, 17), (20, 8, -20, 56, 16), (-60, 7, 4, 52, 15), (28, 6, 6, 54, 14),
-        (-34, 5, 40, 58, 12), (4, 12, -34, 66, 18), (-24, 8, 18, 50, 14), (26, 5, 38, 56, 12),
-    ]
-
-    // MARK: What falls and drifts
+    // MARK: What falls
 
     private static func system(_ color: Any, height: CGFloat) -> SCNParticleSystem {
         let system = SCNParticleSystem()
@@ -186,7 +145,7 @@ final class HouseWeather {
     """
 
     /// A soft round dot, white with faded edges.
-    private static let dot: CGImage? = {
+    static let dot: CGImage? = {
         let side = 64
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         for row in 0..<side {
