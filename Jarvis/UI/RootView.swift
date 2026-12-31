@@ -22,12 +22,28 @@ struct RootView: View {
     /// (and the Jarvis bar while it's open), measured so larger text sizes
     /// and the open Jarvis bar are covered too.
     @State private var barClearance: CGFloat = 84
+    /// When Jarvis went to the background.
+    @State private var leftAt: Date?
     #endif
 
     var body: some View {
         content
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { hub.reconnectIfNeeded() }
+                #if os(iOS)
+                // iOS keeps Jarvis running for a long time after it's closed,
+                // so coming back after 10 minutes counts as opening it: the
+                // home screen, in the view this device opens in.
+                if phase == .background { leftAt = Date() }
+                if phase == .active, let left = leftAt {
+                    leftAt = nil
+                    if Date().timeIntervalSince(left) > 600, !showingSettings {
+                        tab = .home
+                        homePath = []
+                        HomeStyle.goToOpening()
+                    }
+                }
+                #endif
                 applyKeepScreenOn()
             }
             .onChange(of: keepScreenOn) { _, _ in applyKeepScreenOn() }

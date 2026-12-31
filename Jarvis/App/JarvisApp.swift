@@ -5,6 +5,10 @@ struct JarvisApp: App {
     @State private var hub = HubStore()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        HomeStyle.goToOpening()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

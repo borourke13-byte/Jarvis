@@ -9,6 +9,7 @@ struct SettingsView: View {
     @AppStorage("greetingName") private var greetingName = ""
     @AppStorage("speakGreeting") private var speakGreeting = true
     @AppStorage("sayNameAs") private var sayNameAs = ""
+    @AppStorage(HomeStyle.opensInKey) private var opensIn = HomeStyle.standard
 
     var body: some View {
         Form {
@@ -66,6 +67,15 @@ struct SettingsView: View {
                 } footer: {
                     Text("For family who live somewhere other than this house. Anyone whose iPhone is at that address is shown there by the name you give it, such as \u{201C}Gi's Home\u{201D}. Press Return to save.")
                 }
+            }
+
+            Section {
+                Picker("Open Jarvis in", selection: $opensIn) {
+                    Text("House view").tag(HomeStyle.house)
+                    Text("Cards view").tag(HomeStyle.cards)
+                }
+            } footer: {
+                Text("The switch at the top of the home screen changes the view until Jarvis is opened again.")
             }
 
             Section("Connection") {

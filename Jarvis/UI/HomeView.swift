@@ -1,20 +1,25 @@
 import SwiftUI
 
 /// The two home screens (Brian approved the mockup 2026-12-29): the board of
-/// cards, or the 3D house. Each device remembers its own.
+/// cards, or the 3D house. The switch changes it for now; Jarvis opens in the
+/// view chosen in Settings, the house unless changed (Brian, 2026-12-31).
 enum HomeStyle: String, CaseIterable {
     /// In the order the switch shows them.
     case house, cards
 
     static let key = "homeStyle"
 
-    /// Until someone picks: the house where there's room for it, cards on iPhone.
-    @MainActor static var standard: HomeStyle {
-        #if os(macOS)
-        return .house
-        #else
-        return UIDevice.current.userInterfaceIdiom == .pad ? .house : .cards
-        #endif
+    static let standard = HomeStyle.house
+
+    /// The view Jarvis opens in on this device.
+    static let opensInKey = "homeOpensIn"
+    static var opensIn: HomeStyle {
+        UserDefaults.standard.string(forKey: opensInKey).flatMap(HomeStyle.init) ?? standard
+    }
+
+    /// Goes back to the view this device opens in.
+    static func goToOpening() {
+        UserDefaults.standard.set(opensIn.rawValue, forKey: key)
     }
 }
 
