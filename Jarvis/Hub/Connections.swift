@@ -213,7 +213,7 @@ final class Connections {
     /// unavailable or stopped reporting.
     private func deviceChecks(_ hub: HubStore) -> [ConnectionCheck] {
         var results: [ConnectionCheck] = []
-        let watched = ["rainbird", "litterrobot", "tryfi", "uconnect", "mbapi2020", "nest", "ecobee", "myq", "tapo_rv30", "halo_collar", "webostv", "sonos", "matter"]
+        let watched = ["rainbird", "litterrobot", "tryfi", "uconnect", "mbapi2020", "nest", "ecobee", "myq", "tapo_rv30", "halo_collar", "webostv", "sonos", "matter", "localthings"]
         for platform in watched {
             let parts = hub.list(platform: platform).filter { hub.entityCategories[$0.entityId] == nil && $0.domain != "button" }
             guard !brokenDomains.contains(platform), !parts.isEmpty, parts.allSatisfy(\.isOffline) else { continue }
@@ -263,7 +263,7 @@ final class Connections {
             "litterrobot": "Litter Robot", "tryfi": "Fi collar", "halo_collar": "Halo collar", "uconnect": "Ram (Uconnect)",
             "mbapi2020": "Mercedes", "myq": "myQ garage", "tapo_rv30": "Robot vacuum (Tapo)", "matter": "Matter plugs and vacuum",
             "webostv": "LG TVs", "sonos": "Sonos", "androidtv": "Fire TV", "androidtv_remote": "Basement TV", "cast": "Chromecast",
-            "nws": "Weather alerts (NWS)", "google_assistant": "Google Assistant",
+            "nws": "Weather alerts (NWS)", "google_assistant": "Google Assistant", "localthings": "Stove (LocalThings)",
         ]
         return names[domain] ?? title
     }
@@ -287,6 +287,7 @@ final class Connections {
         "ecobee": "On the hub: Settings > Devices & services > ecobee > Reconfigure; the hub gives a PIN to enter at ecobee.com > My Apps.",
         "tapo_rv30": "Power-cycle the vacuum (a firmware update can block local access until it restarts), then on the hub: Settings > Devices & services > the Tapo vacuum > Reload.",
         "matter": "Check the plugs are powered. If one won't come back, unplug it for 10 seconds; the hub must stay on the Ethernet cable for Matter.",
+        "localthings": "Check the stove has power and still shows in the SmartThings app (it drops off Wi-Fi if it's removed there). Then on the hub: Settings > Devices & services > LocalThings > Reload.",
     ]
 }
 

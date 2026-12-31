@@ -626,7 +626,7 @@ final class HubStore {
             let isVacuumPart = (entity.domain == "vacuum" && platform != "litterrobot")
                 || entity.entityId.contains("robot_vacuum") || platform == "tapo_rv30"
                 // Pets: the Fi collar, the Litter-Robot and the Halo collar.
-                || ["tryfi", "litterrobot"].contains(platform) || platform.localizedCaseInsensitiveContains("halo")
+                || ["tryfi", "litterrobot", "localthings"].contains(platform) || platform.localizedCaseInsensitiveContains("halo")
             let vacuumInfo = isVacuumPart
                 ? ["supported_features", "fan_speed", "fan_speed_list", "options", "unit_of_measurement"].compactMap { key -> String? in
                     guard let value = entity[key] else { return nil }

@@ -112,7 +112,7 @@ enum House {
         case .camera: return "video.fill"
         case .bell: return "video.doorbell.fill"
         case .garage: return isOn(hub, device) ? "door.garage.open" : "door.garage.closed"
-        case .vac: return Area.vacuum.symbol
+        case .vac: return "robotic.vacuum"
         case .litter: return "pawprint.fill"
         case .car: return "car.fill"
         case .printer: return "printer.fill"
@@ -129,7 +129,7 @@ enum House {
         case .tv, .speaker: return .media
         case .thermo, .sensor: return .climate
         case .garage, .car: return .cars
-        case .vac: return .vacuum
+        case .vac: return .appliances
         case .litter, .base: return .pets
         case .sprinkler: return .sprinklers
         case .printer: return nil

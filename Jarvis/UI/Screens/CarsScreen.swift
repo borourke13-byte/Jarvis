@@ -943,22 +943,8 @@ extension CarPanel {
         return false
     }
 
-    @ViewBuilder
     fileprivate func lockButton(_ title: String, _ symbol: String, lit: Bool, tint: Color, action: @escaping () -> Void) -> some View {
-        // Drawn by hand so it stays lit even when the Mac window is in the
-        // background (macOS greys out prominent buttons in inactive windows).
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.body.weight(lit ? .semibold : .regular))
-                .lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(height: 34)
-                .foregroundStyle(lit ? Theme.ground : Theme.text)
-                .background(Capsule().fill(lit ? tint : Theme.raised))
-                .overlay(Capsule().strokeBorder(lit ? Color.clear : Theme.secondary.opacity(0.4), lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
+        PillButton(title: title, symbol: symbol, lit: lit, tint: tint, action: action)
     }
 
     /// Sends a command and says on the car's own panel how it went.

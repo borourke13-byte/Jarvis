@@ -42,8 +42,8 @@ struct BoardView: View {
                         ForEach(arrangement.visible) { tile in
                             tileView(tile, columns: columns, step: CGSize(width: cellWidth + Theme.gap, height: Self.cellHeight + Theme.gap))
                                 .environment(\.tileSize, TileSize(width: min(tile.width, columns), height: tile.height))
-                                .tileSpan(width: tile.width, height: effectiveHeight(tile))
-                                .tileFitsContent(fitsContent(tile))
+                                .tileSpan(width: tile.width, height: effectiveHeight(tile, columns))
+                                .tileFitsContent(fitsContent(tile, columns))
                         }
                     }
                     .coordinateSpace(name: "board")
@@ -65,13 +65,15 @@ struct BoardView: View {
     /// On the iPhone the Pets tile is one row whose height fits its text,
     /// so it grows by itself for a weight change or a fence breach (Brian,
     /// 2026-12-27). The Mac keeps its 2×2 size.
-    private func effectiveHeight(_ tile: TileConfig) -> Int {
-        fitsContent(tile) ? 1 : tile.height
+    private func effectiveHeight(_ tile: TileConfig, _ columns: Int) -> Int {
+        fitsContent(tile, columns) ? 1 : tile.height
     }
 
-    private func fitsContent(_ tile: TileConfig) -> Bool {
+    private func fitsContent(_ tile: TileConfig, _ columns: Int) -> Bool {
         #if os(iOS)
-        return tile.area == .pets && !editing
+        if editing { return false }
+        // Appliances too, where it's as wide as the board (iPhone).
+        return tile.area == .pets || (tile.area == .appliances && tile.width >= columns)
         #else
         return false
         #endif
