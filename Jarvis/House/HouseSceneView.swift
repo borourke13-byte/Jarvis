@@ -330,6 +330,10 @@ final class HouseScene {
     private let shield = HouseShield()
     private let weather = HouseWeather()
     private let fog = HouseFog()
+    private let leaves = HouseLeaves()
+    /// Dark except while lightning lights up the house.
+    private let flashNode = SCNNode()
+    private var lastStrike: HouseStrike?
 
     private static let lampCount = 6
 
@@ -345,6 +349,7 @@ final class HouseScene {
         scene.rootNode.addChildNode(shield.node)
         scene.rootNode.addChildNode(weather.node)
         scene.rootNode.addChildNode(fog.node)
+        scene.rootNode.addChildNode(leaves.node)
         guard let plan = HousePlan.shared else { return }
         for floor in HouseFloor.allCases {
             let node = SCNNode()
@@ -388,7 +393,7 @@ final class HouseScene {
         }
     }
 
-    func update(_ look: HouseLook, pose: HousePose, moves: Bool) {
+    func update(_ look: HouseLook, pose: HousePose, moves: Bool, strike: HouseStrike?) {
         // No easing: the pins move at once, so the picture must too.
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
@@ -398,6 +403,11 @@ final class HouseScene {
         let sky = look.floor == .out ? look.sky : nil
         weather.show(sky?.falling ?? HouseWeather.Kind(nil), moves: moves)
         fog.show(sky?.falling.fog == true, day: sky?.day ?? 1, moves: moves)
+        leaves.show(moves && sky?.falling.wind == true)
+        if let strike, strike != lastStrike, moves, sky != nil {
+            lastStrike = strike
+            flashNode.runAction(Self.flash())
+        }
         guard look != shown else { return }
         shown = look
         for (floor, node) in floors { node.isHidden = floor != look.floor }
@@ -460,7 +470,24 @@ final class HouseScene {
         sunNode.simdLook(at: SIMD3<Float>(0, 0, 0), up: SIMD3<Float>(0, 1, 0), localFront: SIMD3<Float>(0, 0, -1))
     }
 
+    /// Off the main actor, since SceneKit runs it while it draws.
+    nonisolated private static func flash() -> SCNAction {
+        .sequence([
+            .customAction(duration: HouseStrike.length) { node, time in
+                node.light?.intensity = CGFloat(700 * HouseStrike.brightness(Double(time)))
+            },
+            .run { $0.light?.intensity = 0 },
+        ])
+    }
+
     private func addLights() {
+        let flash = SCNLight()
+        flash.type = .ambient
+        flash.color = Self.color(0xB4C4FF)
+        flash.intensity = 0
+        flashNode.light = flash
+        scene.rootNode.addChildNode(flashNode)
+
         let ambientNode = SCNNode()
         ambient.type = .ambient
         ambientNode.light = ambient
@@ -599,6 +626,8 @@ struct HouseSceneView {
     let pose: HousePose
     /// Whether the alarm's walls and the weather move. Off for people who reduce motion.
     var moves = false
+    /// Lightning going on right now.
+    var strike: HouseStrike?
     /// Nil makes the picture ignore the pointer, as on the board tile.
     var onDrag: ((CGSize) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
@@ -619,7 +648,7 @@ struct HouseSceneView {
     /// Draws all the time only while the alarm's walls or the weather are moving.
     @MainActor
     fileprivate func animate(_ view: SCNView) {
-        let weather = look.floor == .out && look.sky?.falling.isClear == false
+        let weather = look.floor == .out && look.sky?.falling.isStill == false
         let moving = moves && (look.shield != nil || weather)
         guard view.rendersContinuously != moving else { return }
         view.rendersContinuously = moving
@@ -643,7 +672,7 @@ extension HouseSceneView: NSViewRepresentable {
         view.onDrag = onDrag
         view.onZoom = onZoom
         view.onTap = onTap
-        context.coordinator.update(look, pose: pose, moves: moves)
+        context.coordinator.update(look, pose: pose, moves: moves, strike: strike)
         animate(view)
         view.needsDisplay = true
     }
@@ -697,7 +726,7 @@ extension HouseSceneView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
-        context.coordinator.update(look, pose: pose, moves: moves)
+        context.coordinator.update(look, pose: pose, moves: moves, strike: strike)
         animate(view)
         view.setNeedsDisplay()
     }

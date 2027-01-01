@@ -242,9 +242,8 @@ enum House {
         }
         #endif
         let home = hub.entities["zone.home"]
-        let weather = hub.weatherEntity.flatMap { $0.isOffline ? nil : $0.state }
         // Without the hub's home, the middle of town is close enough for the sun.
-        return HouseSky(at: date, latitude: home?["latitude"]?.double ?? 40.16, longitude: home?["longitude"]?.double ?? -83.08, weather: weather)
+        return HouseSky(at: date, latitude: home?["latitude"]?.double ?? 40.16, longitude: home?["longitude"]?.double ?? -83.08, weather: hub.weatherCondition)
     }
 
     static func look(_ hub: HubStore, floor: HouseFloor, at date: Date) -> HouseLook {
