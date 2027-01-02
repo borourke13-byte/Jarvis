@@ -49,7 +49,7 @@ struct HouseSkyView: View {
             )
             ZStack {
                 if let clouds = sky.clouds {
-                    HouseClouds(cover: clouds, day: sky.day, moves: isActive && !reduceMotion)
+                    HouseClouds(cover: clouds, day: sky.day, moves: isActive && !reduceMotion, top: top)
                         .id(clouds)
                         .transition(.opacity)
                 }

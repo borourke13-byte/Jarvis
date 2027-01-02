@@ -1,4 +1,5 @@
 import ImageIO
+import QuartzCore
 import SwiftUI
 
 /// Clouds drifting behind the house, in three amounts (Brian approved the
@@ -10,10 +11,13 @@ struct HouseClouds: View {
     /// 0 at night, 1 by day.
     let day: Double
     let moves: Bool
+    /// How much of the top the bars cover. The sky is a little darker there,
+    /// so the date stays readable on light clouds.
+    let top: CGFloat
 
     /// One picture, repeated sideways. Sizes are parts of the view's own, and
     /// speed is in points a second.
-    private struct Sheet {
+    fileprivate struct Sheet: Equatable {
         let name: String
         let width: CGFloat
         let height: CGFloat
@@ -38,56 +42,52 @@ struct HouseClouds: View {
         }
     }
 
+    /// How dark the night makes the clouds, in steps, so the pictures aren't
+    /// made again for changes nobody can see.
+    private var dark: Double { (0.72 * (1 - day) * 25).rounded() / 25 }
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !moves)) { clock in
-            Canvas { context, size in
-                guard size.width > 0, size.height > 0 else { return }
-                let time = moves ? clock.date.timeIntervalSinceReferenceDate : 40
-                context.drawLayer { layer in
-                    draw(&layer, size, time)
-                    guard day < 1 else { return }
-                    // Only darkens the clouds, not the sky between them.
-                    layer.blendMode = .sourceAtop
-                    layer.fill(
-                        Path(CGRect(origin: .zero, size: size)),
-                        with: .color(Color(hex: 0x0E1222).opacity(0.72 * (1 - day)))
-                    )
-                }
+        ZStack(alignment: .top) {
+            if cover == .full {
+                LinearGradient(
+                    stops: [
+                        .init(color: Color(hex: 0x8D99A8), location: 0),
+                        .init(color: Color(hex: 0xC3CBD3), location: 0.5),
+                        .init(color: Color(hex: 0x7F8A98), location: 0.75),
+                        .init(color: Color(hex: 0x2B3444), location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .overlay(Color(hex: HouseCloudDrift.night).opacity(dark))
             }
+            HouseCloudDrift(sheets: sheets, dark: dark, moves: moves)
+            LinearGradient(
+                stops: [
+                    .init(color: Color(hex: 0x0B1020).opacity(0.5), location: 0),
+                    .init(color: Color(hex: 0x0B1020).opacity(0.42), location: 0.65),
+                    .init(color: Color(hex: 0x0B1020).opacity(0), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .frame(height: top * 1.35)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
+}
 
-    private func draw(_ layer: inout GraphicsContext, _ size: CGSize, _ time: Double) {
-        if cover == .full {
-            layer.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: Color(hex: 0x8D99A8), location: 0),
-                    .init(color: Color(hex: 0xC3CBD3), location: 0.5),
-                    .init(color: Color(hex: 0x7F8A98), location: 0.75),
-                    .init(color: Color(hex: 0x2B3444), location: 1),
-                ]),
-                startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
-            ))
-        }
-        for sheet in sheets {
-            guard let picture = Self.pictures[sheet.name] else { continue }
-            let image = layer.resolve(Image(decorative: picture, scale: 1))
-            let height = size.height * sheet.height
-            let width = max(size.width * sheet.width, height * 2.2)
-            var x = -CGFloat((time * sheet.speed).truncatingRemainder(dividingBy: Double(width)))
-            while x < size.width {
-                // A point wider, so no line shows where two meet.
-                layer.draw(image, in: CGRect(x: x, y: size.height * sheet.top, width: width + 1, height: height))
-                x += width
-            }
-        }
-    }
+/// The moving part. Core Animation slides the pictures along by itself, so the
+/// app does no work while the clouds drift.
+private struct HouseCloudDrift {
+    static let night: UInt32 = 0x0E1222
+
+    let sheets: [HouseClouds.Sheet]
+    let dark: Double
+    let moves: Bool
 
     /// Exported from the mockup, like the house's own surfaces.
-    private static let pictures: [String: CGImage] = {
+    fileprivate static let pictures: [String: CGImage] = {
         var found: [String: CGImage] = [:]
         for name in ["partly-0", "partly-1", "mostly-0", "mostly-1", "full-0", "full-1"] {
             guard let url = Bundle.main.url(forResource: "House-clouds-\(name)", withExtension: "png"),
@@ -97,4 +97,136 @@ struct HouseClouds: View {
         }
         return found
     }()
+
+    /// The same clouds, darkened for the night. The sky between them stays as it is.
+    fileprivate static func picture(_ name: String, dark: Double) -> CGImage? {
+        guard let image = pictures[name] else { return nil }
+        guard dark > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return image }
+        let all = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        context.draw(image, in: all)
+        context.setBlendMode(.sourceAtop)
+        context.setFillColor(red: CGFloat((night >> 16) & 0xFF) / 255, green: CGFloat((night >> 8) & 0xFF) / 255,
+                             blue: CGFloat(night & 0xFF) / 255, alpha: dark)
+        context.fill(all)
+        return context.makeImage() ?? image
+    }
 }
+
+/// The strips of cloud inside a view's layer.
+@MainActor
+private final class HouseCloudStrips {
+    private struct Setup: Equatable {
+        var sheets: [HouseClouds.Sheet]
+        var dark: Double
+        var moves: Bool
+        var size: CGSize
+    }
+
+    private var shown: Setup?
+    private var strips: [CALayer] = []
+
+    /// `isFlipped` is true where y counts down from the top, as on iPhone.
+    func show(_ drift: HouseCloudDrift, in layer: CALayer, size: CGSize, isFlipped: Bool) {
+        let setup = Setup(sheets: drift.sheets, dark: drift.dark, moves: drift.moves, size: size)
+        guard setup != shown, size.width > 0, size.height > 0 else { return }
+        shown = setup
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        strips.forEach { $0.removeFromSuperlayer() }
+        layer.masksToBounds = true
+        strips = drift.sheets.compactMap { sheet in
+            guard let picture = HouseCloudDrift.picture(sheet.name, dark: drift.dark) else { return nil }
+            let height = (size.height * sheet.height).rounded()
+            let width = max(size.width * sheet.width, height * 2.2).rounded(.up)
+            let top = (size.height * sheet.top).rounded()
+            let count = Int((size.width / width).rounded(.up)) + 2
+            // By the clock, so the clouds don't jump when this is built again.
+            let time = drift.moves ? Date().timeIntervalSinceReferenceDate : 40
+            let start = -CGFloat((time * sheet.speed).truncatingRemainder(dividingBy: Double(width)))
+            let strip = CALayer()
+            strip.anchorPoint = .zero
+            strip.bounds = CGRect(x: 0, y: 0, width: width * CGFloat(count), height: height)
+            strip.position = CGPoint(x: start, y: isFlipped ? top : size.height - top - height)
+            for index in 0..<count {
+                let tile = CALayer()
+                tile.frame = CGRect(x: width * CGFloat(index), y: 0, width: width, height: height)
+                tile.contents = picture
+                strip.addSublayer(tile)
+            }
+            if drift.moves {
+                let slide = CABasicAnimation(keyPath: "position.x")
+                slide.fromValue = start
+                slide.toValue = start - width
+                slide.duration = Double(width) / sheet.speed
+                slide.repeatCount = .infinity
+                // Leaving the screen for a moment mustn't stop it.
+                slide.isRemovedOnCompletion = false
+                slide.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
+                strip.add(slide, forKey: "drift")
+            }
+            layer.addSublayer(strip)
+            return strip
+        }
+    }
+}
+
+#if os(macOS)
+extension HouseCloudDrift: NSViewRepresentable {
+    func makeNSView(context: Context) -> HouseCloudView { HouseCloudView() }
+
+    func updateNSView(_ view: HouseCloudView, context: Context) {
+        view.drift = self
+        view.needsLayout = true
+    }
+}
+
+private final class HouseCloudView: NSView {
+    var drift: HouseCloudDrift?
+    private let strips = HouseCloudStrips()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("Not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        guard let drift, let layer else { return }
+        strips.show(drift, in: layer, size: bounds.size, isFlipped: false)
+    }
+}
+#else
+extension HouseCloudDrift: UIViewRepresentable {
+    func makeUIView(context: Context) -> HouseCloudView {
+        let view = HouseCloudView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: HouseCloudView, context: Context) {
+        view.drift = self
+        view.setNeedsLayout()
+    }
+}
+
+private final class HouseCloudView: UIView {
+    var drift: HouseCloudDrift?
+    private let strips = HouseCloudStrips()
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let drift else { return }
+        strips.show(drift, in: layer, size: bounds.size, isFlipped: true)
+    }
+}
+#endif
