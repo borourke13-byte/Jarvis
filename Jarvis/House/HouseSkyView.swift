@@ -22,13 +22,15 @@ struct HouseStrike: Equatable {
 
 /// What hangs in the sky behind the house (Brian approved the mockup
 /// 2026-12-31): the sun when it's sunny, the moon in its real phase on a clear
-/// night, and lightning in a storm. Sun and moon keep to one open spot in the
+/// night, clouds, and lightning in a storm. Sun and moon keep to one open spot in the
 /// upper right rather than their true places, so they can always be seen.
 struct HouseSkyView: View {
     let sky: HouseSky
     /// The lightning going on right now.
     var strike: HouseStrike?
     var reduceMotion = false
+    /// Off while the app isn't in front, so nothing is drawn for nobody.
+    var isActive = true
     /// How much of the top the bars cover.
     let top: CGFloat
     let wide: Bool
@@ -46,6 +48,11 @@ struct HouseSkyView: View {
                 y: top + (wide ? 8 : 4) + size / 2
             )
             ZStack {
+                if let clouds = sky.clouds {
+                    HouseClouds(cover: clouds, day: sky.day, moves: isActive && !reduceMotion, top: top)
+                        .id(clouds)
+                        .transition(.opacity)
+                }
                 switch sky.hanging {
                 case .sun: sun.position(spot).transition(.opacity)
                 case .moon: HouseMoon(ahead: sky.moon).frame(width: size, height: size).position(spot).transition(.opacity)
@@ -61,6 +68,7 @@ struct HouseSkyView: View {
                 }
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: sky.hanging)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: sky.clouds)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

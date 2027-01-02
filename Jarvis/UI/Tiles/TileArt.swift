@@ -144,7 +144,7 @@ struct WeatherBackdrop: View {
         case "flurries": return .flurries
         case "snowy-rainy", "hail": return .sleet
         case "sunny": return .sun
-        case "cloudy", "partlycloudy", "fog", "windy", "windy-variant": return .clouds
+        case "cloudy", "mostlycloudy", "partlycloudy", "fog", "windy", "windy-variant": return .clouds
         case "clear-night": return .stars
         default: return .still
         }
