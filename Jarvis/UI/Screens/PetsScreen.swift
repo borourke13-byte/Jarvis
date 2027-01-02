@@ -45,18 +45,6 @@ enum Pets {
         number(robotPart(hub, robot, "_waste_drawer"))
     }
 
-    /// When the robot last checked in with Whisker's cloud. Readings don't
-    /// change between check-ins, so an old one means they're stale.
-    static func lastSeen(_ hub: HubStore, _ robot: HubEntity) -> Date? {
-        robotPart(hub, robot, "_last_seen").flatMap { HubDate.parse($0.state) }
-    }
-
-    /// "Not heard from since Dec 27, 4:39 PM" when over two hours old.
-    static func staleText(_ hub: HubStore, _ robot: HubEntity) -> String? {
-        guard let seen = lastSeen(hub, robot), Date().timeIntervalSince(seen) > 2 * 3600 else { return nil }
-        return "not heard from since " + seen.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-    }
-
     static func code(_ hub: HubStore, _ robot: HubEntity) -> String? {
         robotPart(hub, robot, "_status_code")?.state.lowercased()
     }
@@ -270,6 +258,7 @@ struct HubImage: View {
 struct PetsTile: View {
     @Environment(HubStore.self) private var hub
     @State private var weighIns: [Double] = []
+    @State private var history = LitterHistory()
 
     /// "Halo:", "Fi:", "Litter-Robot:" in bold light blue (Brian, 2026-12-27).
     /// First letter up after a label: "Drawer getting full" (Brian, 2026-12-27).
@@ -295,6 +284,9 @@ struct PetsTile: View {
             }
             .task(id: robot.flatMap { Pets.robotPart(hub, $0, "_pet_weight")?.state }) {
                 weighIns = await Pets.catWeighIns(hub)
+            }
+            .task(id: robot.map { LitterHistory.trigger(hub, $0) }) {
+                if let robot, let fresh = await LitterHistory.load(hub, robot) { history = fresh }
             }
         }
     }
@@ -379,10 +371,20 @@ struct PetsTile: View {
         }
     }
 
+    /// "90% · cat detected 5:43 PM", or the visit count while Whisker is
+    /// counting visits (Brian, 2027-01-01).
+    private static func litterText(_ hub: HubStore, _ robot: HubEntity, history: LitterHistory) -> String? {
+        let level = Pets.number(Pets.robotPart(hub, robot, "_litter_level")).map { "\(Int($0))%" }
+        let visits = (history.countsVisits ? Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today")) : nil)
+            .map { Int($0) == 1 ? "1 visit today" : "\(Int($0)) visits today" }
+        let cat = history.lastCat.map { "cat detected " + LitterHistory.timeText($0) }
+        let parts = [level, visits ?? cat].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func gato(_ robot: HubEntity, compact: Bool) -> some View {
         let attention = Pets.robotNeedsAttention(hub, robot)
         let filling = Pets.drawerGettingFull(hub, robot)
-        let stale = Pets.staleText(hub, robot)
         let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
         // Gato's last weigh-in and the change from the one before (Brian, 2026-12-27).
         let latest = weighIns.first ?? Pets.number(Pets.robotPart(hub, robot, "_pet_weight"))
@@ -399,14 +401,14 @@ struct PetsTile: View {
                 .font(.caption)
                 .foregroundStyle(attention ? Theme.alert : (filling ? Theme.warm : Theme.secondary))
                 .lineLimit(2)
-            if let stale {
-                Text(Self.capitalized(stale))
+            if let litter = Self.litterText(hub, robot, history: history) {
+                (Self.source("Litter") + Text(litter))
                     .font(.caption)
-                    .foregroundStyle(Theme.warm)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(2)
             }
-            if let weight {
+            // An old weight isn't shown as if it were from the last visit.
+            if let weight, history.weightIsRecent {
                 (Self.source("Weight") + Text(weight))
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
@@ -419,6 +421,7 @@ struct PetsTile: View {
 struct PetsScreen: View {
     @Environment(HubStore.self) private var hub
     @State private var fiWalks: (count: Int, meters: Double?)?
+    @State private var litter = LitterHistory()
 
     var body: some View {
         let collars = Pets.collars(hub)
@@ -443,6 +446,9 @@ struct PetsScreen: View {
         }
         if let robot = Pets.litterRobot(hub) {
             robotPanel(robot)
+                .task(id: LitterHistory.trigger(hub, robot)) {
+                    if let fresh = await LitterHistory.load(hub, robot) { litter = fresh }
+                }
         }
         if !Halo.present(hub) {
             NotConnectedNote(title: "Halo collar isn't on the hub yet",
@@ -601,7 +607,7 @@ struct PetsScreen: View {
     private func robotPanel(_ robot: HubEntity) -> some View {
         let attention = Pets.robotNeedsAttention(hub, robot)
         let drawer = Pets.number(Pets.robotPart(hub, robot, "_waste_drawer"))
-        let litter = Pets.number(Pets.robotPart(hub, robot, "_litter_level"))
+        let level = Pets.number(Pets.robotPart(hub, robot, "_litter_level"))
         let lastWeight = Pets.number(Pets.robotPart(hub, robot, "_pet_weight"))
         let visits = Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today"))
         let photo = Pets.catPart(hub, domain: "image", "")
@@ -621,7 +627,7 @@ struct PetsScreen: View {
                             Text(Pets.robotStatusText(hub, robot))
                                 .font(.title2.weight(.semibold))
                                 .foregroundStyle(attention ? Theme.alert : (Pets.drawerGettingFull(hub, robot) ? Theme.warm : Theme.text))
-                            if let visits { Text("\(Int(visits)) visits today").foregroundStyle(Theme.secondary) }
+                            if let visits, litter.countsVisits { Text(Int(visits) == 1 ? "1 visit today" : "\(Int(visits)) visits today").foregroundStyle(Theme.secondary) }
                         }
                     }
                     if let drawer {
@@ -635,11 +641,28 @@ struct PetsScreen: View {
                             .font(.footnote)
                             .foregroundStyle(Theme.warm)
                     }
-                    if let litter { fact("Litter level", "\(Int(litter))%") }
-                    if let lastWeight { fact("Weight at last visit", String(format: "%.1f lb", lastWeight)) }
+                    if let level { fact("Litter level", "\(Int(level))%") }
+                    if let at = litter.lastCat { fact("Cat last detected", LitterHistory.timeText(at)) }
+                    if let at = litter.lastCycle { fact("Last cycle", LitterHistory.timeText(at)) }
+                    if let lastWeight {
+                        fact(litter.weightIsRecent ? "Weight at last visit" : "Last recorded weight", String(format: "%.1f lb", lastWeight))
+                        if litter.loaded && !litter.weightIsRecent {
+                            Label("The robot hasn't recorded a new weight in the last week, so it can't count visits either.", systemImage: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.warm)
+                        }
+                    }
+                    if let trend = litter.trendText { fact("Weight trend", trend) }
+                    ForEach(Pets.robotUse(hub, robot, cyclesToday: litter.cyclesToday)) { fact($0.title, $0.value) }
                     if laserDirty { Label("The sensor laser needs cleaning", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert) }
-                    if let seen = Pets.robotPart(hub, robot, "_last_seen"), let date = HubDate.parse(seen.state) {
-                        fact("Last heard from", date.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+            let settings = Pets.robotSettings(hub, robot)
+            if !settings.isEmpty {
+                SectionTitle(text: "Litter Robot settings")
+                Panel(padding: 20) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(settings) { fact($0.title, $0.value) }
                     }
                 }
             }

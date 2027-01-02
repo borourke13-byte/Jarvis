@@ -62,6 +62,7 @@ struct RootView: View {
                 #endif
             }
             .onAppear(perform: applyKeepScreenOn)
+            .onAppear { hub.loadLitterSample() }
             .task { await greet() }
             .task {
                 // The Connections check: every 5 minutes while Jarvis is open,
