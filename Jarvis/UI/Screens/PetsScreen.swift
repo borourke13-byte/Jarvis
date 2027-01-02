@@ -377,7 +377,8 @@ struct PetsTile: View {
         let level = Pets.number(Pets.robotPart(hub, robot, "_litter_level")).map { "\(Int($0))%" }
         let visits = (history.countsVisits ? Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today")) : nil)
             .map { Int($0) == 1 ? "1 visit today" : "\(Int($0)) visits today" }
-        let cat = history.lastCat.map { "cat detected " + LitterHistory.timeText($0) }
+        let cat = history.mayHaveMissedCat ? history.lastCycleText.map { "last cycle " + $0 }
+            : history.lastCat.map { "cat detected " + LitterHistory.timeText($0) }
         let parts = [level, visits ?? cat].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -643,7 +644,12 @@ struct PetsScreen: View {
                     }
                     if let level { fact("Litter level", "\(Int(level))%") }
                     if let at = litter.lastCat { fact("Cat last detected", LitterHistory.timeText(at)) }
-                    if let at = litter.lastCycle { fact("Last cycle", LitterHistory.timeText(at)) }
+                    if let text = litter.lastCycleText { fact("Last cycle", text) }
+                    if litter.mayHaveMissedCat {
+                        Label("The robot has cleaned since then, so the cat may have been in again without the hub seeing it.", systemImage: "info.circle")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.warm)
+                    }
                     if let lastWeight {
                         fact(litter.weightIsRecent ? "Weight at last visit" : "Last recorded weight", String(format: "%.1f lb", lastWeight))
                         if litter.loaded && !litter.weightIsRecent {

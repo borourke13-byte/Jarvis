@@ -2,12 +2,17 @@ import Foundation
 
 /// Litter-Robot 4 readings Jarvis works out from the hub's saved history
 /// (Brian, 2027-01-01): cycles today, the last cycle, when a cat was last
-/// detected and the weight trend. The status changes reach the hub within
-/// seconds and match Whisker's own log. Its "last seen" time isn't used: it
-/// only moves when the robot drops off or reconnects.
+/// detected and the weight trend. Whisker sends the hub each status change as
+/// it happens, but not always: on 2027-01-02 a noon visit and cycle never came.
+/// The hub still asks every 5 minutes, so the cycle counter catches up, and
+/// both are used here. Its "last seen" time isn't: it only moves when the robot
+/// drops off or reconnects.
 struct LitterHistory: Sendable {
     var cyclesToday: Int?
     var lastCycle: Date?
+    /// The last cycle is only known from the counter, which the hub reads
+    /// every 5 minutes.
+    var lastCycleIsRough = false
     var lastCat: Date?
     /// Whisker counts visits from weigh-ins, so without any the hub says 0
     /// however often the cat goes in. Only true once the hub has counted a
@@ -20,6 +25,18 @@ struct LitterHistory: Sendable {
     var loaded = false
     /// Average weight per day, oldest first.
     var weights: [(day: Date, pounds: Double)] = []
+
+    /// The robot cleaned well after the last visit the hub saw, so it probably
+    /// missed one. A cycle normally follows a visit within minutes.
+    var mayHaveMissedCat: Bool {
+        guard let lastCat, let lastCycle else { return false }
+        return lastCycle.timeIntervalSince(lastCat) > 30 * 60
+    }
+
+    /// "12:02 PM", or "around 12:05 PM" from the counter.
+    var lastCycleText: String? {
+        lastCycle.map { (lastCycleIsRough ? "around " : "") + Self.timeText($0) }
+    }
 
     /// "5:43 PM" today, "Jan 1, 5:43 PM" before.
     static func timeText(_ date: Date) -> String {
@@ -43,6 +60,7 @@ struct LitterHistory: Sendable {
     static func trigger(_ hub: HubStore, _ robot: HubEntity) -> String {
         [Pets.catPart(hub, domain: "sensor", "_visits_today"),
          Pets.robotPart(hub, robot, "_status_code"),
+         Pets.robotPart(hub, robot, "_total_cycles"),
          Pets.robotPart(hub, robot, "_pet_weight")]
             .map { "\($0?.state ?? "-")@\($0?.lastChanged?.timeIntervalSince1970 ?? 0)" }.joined(separator: "|")
             + "|\(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)|\(hub.status == .connected)"
@@ -64,6 +82,11 @@ struct LitterHistory: Sendable {
             result.lastCycle = lastEnd(of: "ccp", in: changes)
             result.lastCat = changes.last { $0.state == "cd" }?.at
         }
+        if let total = Pets.robotPart(hub, robot, "_total_cycles") {
+            var counts = await rows(hub, total.entityId, since: week)
+            if let at = total.lastChanged, let last = counts.last, at > last.at { counts.append((at, Double(total.state))) }
+            result.add(counted: counts, since: midnight)
+        }
         if let visits = Pets.catPart(hub, domain: "sensor", "_visits_today") {
             let counts = await rows(hub, visits.entityId, since: week)
             result.countsVisits = counts.contains { ($0.value ?? 0) > 0 }
@@ -75,6 +98,30 @@ struct LitterHistory: Sendable {
             result.weights = await dailyWeights(hub, weight.entityId)
         }
         return result
+    }
+
+    /// Adds the cycles only the counter knows about. The counter can move up to
+    /// 5 minutes after a cycle the hub did see, so that one isn't taken twice.
+    mutating func add(counted rows: [(at: Date, value: Double?)], since midnight: Date) {
+        let steps = Self.increases(in: rows)
+        guard let last = steps.last else { return }
+        let today = steps.filter { $0.at >= midnight }.reduce(0) { $0 + $1.by }
+        cyclesToday = max(cyclesToday ?? 0, today)
+        if let seen = lastCycle, last.at.timeIntervalSince(seen) <= 10 * 60 { return }
+        lastCycle = last.at
+        lastCycleIsRough = true
+    }
+
+    /// Each time a counter went up, and by how much, across gaps in readings.
+    static func increases(in rows: [(at: Date, value: Double?)]) -> [(at: Date, by: Int)] {
+        var steps: [(at: Date, by: Int)] = []
+        var previous: Double?
+        for row in rows {
+            guard let value = row.value else { continue }
+            if let previous, value > previous { steps.append((row.at, Int(value - previous))) }
+            previous = value
+        }
+        return steps
     }
 
     private static let gaps: Set<String> = ["unavailable", "unknown"]
@@ -146,8 +193,14 @@ struct LitterHistory: Sendable {
         }
     }
 
+    /// "-JarvisLitterMissed YES" with the sample: a later cycle the hub only
+    /// knows from the counter.
     private static var sample: LitterHistory {
-        LitterHistory(cyclesToday: 3, lastCycle: Date().addingTimeInterval(-3 * 3600 + 780), lastCat: Date().addingTimeInterval(-3 * 3600),
+        if UserDefaults.standard.bool(forKey: "JarvisLitterMissed") {
+            return LitterHistory(cyclesToday: 1, lastCycle: Date().addingTimeInterval(-600), lastCycleIsRough: true,
+                                 lastCat: Date().addingTimeInterval(-19 * 3600), loaded: true)
+        }
+        return LitterHistory(cyclesToday: 3, lastCycle: Date().addingTimeInterval(-3 * 3600 + 780), lastCat: Date().addingTimeInterval(-3 * 3600),
                       countsVisits: !UserDefaults.standard.bool(forKey: "JarvisLitterNoWeight"),
                       weightIsRecent: !UserDefaults.standard.bool(forKey: "JarvisLitterNoWeight"),
                       loaded: true,
