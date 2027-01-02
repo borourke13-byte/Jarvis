@@ -222,11 +222,15 @@ final class Connections {
                                  detail: "All of its devices are unavailable",
                                  fix: Self.fixes[platform] ?? Self.genericFix(name)))
         }
-        if let robot = Pets.litterRobot(hub), !robot.isOffline, let seen = Pets.lastSeen(hub, robot),
-           Date().timeIntervalSince(seen) > 6 * 3600 {
-            results.append(.init(id: "litter-seen", name: "Litter Robot", ok: false,
-                                 detail: "Hasn't checked in with Whisker since \(seen.formatted(date: .abbreviated, time: .shortened))",
-                                 fix: "Check that the Litter Robot is powered on and on Wi-Fi (the Whisker app shows whether it's online). Emptying a full drawer can clear an error."))
+        // The robot says so itself: on Dec 31 it was off for most of a day.
+        if let robot = Pets.litterRobot(hub), let status = Pets.robotPart(hub, robot, "_status_code"),
+           ["off", "offline"].contains(status.state.lowercased()),
+           let since = status.lastChanged, Date().timeIntervalSince(since) > 3600 {
+            let off = status.state.lowercased() == "off"
+            results.append(.init(id: "litter-off", name: "Litter Robot", ok: false,
+                                 detail: off ? "Has been off for over an hour" : "Has been offline for over an hour",
+                                 fix: off ? "Turn the Litter Robot back on with its power button, then check the drawer isn't full."
+                                          : "Check that the Litter Robot is plugged in and on Wi-Fi. The Whisker app shows whether it's online."))
         }
         return results
     }
@@ -279,7 +283,7 @@ final class Connections {
         "nest": "On the hub: Settings > Repairs > Nest, and sign in with the Google account that owns the cameras (pick the right account in Safari).",
         "rainbird": "The Rain Bird controller's address changed when the hub moved. On the hub: Settings > Devices & services > Rain Bird > Reconfigure with its address (192.168.4.83) and the controller's own password. Winterized, so this can wait until spring.",
         "halo_collar": "On the hub: Settings > Devices & services > Halo Collar > Reconfigure, and use Browser sign-in on a computer (copy the haloapp://callback link back into the hub within a few minutes).",
-        "litterrobot": "On the hub: Settings > Devices & services > Litter-Robot > Reconfigure, and sign in with your Whisker account. Also check the robot is on Wi-Fi.",
+        "litterrobot": "On the hub: Settings > Devices & services > Whisker > Reconfigure, and sign in with your Whisker account. Also check the robot is on Wi-Fi.",
         "tryfi": "On the hub: Settings > Devices & services > TryFi > Reconfigure, and sign in with your Fi account.",
         "uconnect": "On the hub: Settings > Devices & services > Uconnect > Reconfigure, and sign in with your Mopar/Uconnect account.",
         "mbapi2020": "On the hub: Settings > Devices & services > MercedesME > Reconfigure, and sign in with your Mercedes co-user account (stay signed out of the Mercedes app on your phone).",
