@@ -222,11 +222,15 @@ final class Connections {
                                  detail: "All of its devices are unavailable",
                                  fix: Self.fixes[platform] ?? Self.genericFix(name)))
         }
-        if let robot = Pets.litterRobot(hub), !robot.isOffline, let seen = Pets.lastSeen(hub, robot),
-           Date().timeIntervalSince(seen) > 6 * 3600 {
-            results.append(.init(id: "litter-seen", name: "Litter Robot", ok: false,
-                                 detail: "Hasn't checked in with Whisker since \(seen.formatted(date: .abbreviated, time: .shortened))",
-                                 fix: "Open the Whisker app. If it shows newer readings, the hub's connection is stuck: on the hub, Settings > Devices & services > Whisker, turn it off and on again. If the Whisker app is behind too, check that the robot is powered on and on Wi-Fi."))
+        // The robot says so itself: on Dec 31 it was off for most of a day.
+        if let robot = Pets.litterRobot(hub), let status = Pets.robotPart(hub, robot, "_status_code"),
+           ["off", "offline"].contains(status.state.lowercased()),
+           let since = status.lastChanged, Date().timeIntervalSince(since) > 3600 {
+            let off = status.state.lowercased() == "off"
+            results.append(.init(id: "litter-off", name: "Litter Robot", ok: false,
+                                 detail: off ? "Has been off for over an hour" : "Has been offline for over an hour",
+                                 fix: off ? "Turn the Litter Robot back on with its power button, then check the drawer isn't full."
+                                          : "Check that the Litter Robot is plugged in and on Wi-Fi. The Whisker app shows whether it's online."))
         }
         return results
     }

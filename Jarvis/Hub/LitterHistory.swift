@@ -1,13 +1,14 @@
 import Foundation
 
 /// Litter-Robot 4 readings Jarvis works out from the hub's saved history
-/// (Brian, 2027-01-01): cycles today, the last visit and the weight trend.
+/// (Brian, 2027-01-01): cycles today, the last cycle, when a cat was last
+/// detected and the weight trend. The status changes reach the hub within
+/// seconds and match Whisker's own log. Its "last seen" time isn't used: it
+/// only moves when the robot drops off or reconnects.
 struct LitterHistory: Sendable {
     var cyclesToday: Int?
-    var lastVisit: Date?
-    /// False when the visit happened while the hub wasn't getting readings,
-    /// so it only knows the visit was before `lastVisit`.
-    var lastVisitKnown = true
+    var lastCycle: Date?
+    var lastCat: Date?
     /// Whisker counts visits from weigh-ins, so without any the hub says 0
     /// however often the cat goes in. Only true once the hub has counted a
     /// visit in the last week (Brian's log, 2027-01-01).
@@ -20,13 +21,10 @@ struct LitterHistory: Sendable {
     /// Average weight per day, oldest first.
     var weights: [(day: Date, pounds: Double)] = []
 
-    /// The hub asks Whisker every few minutes, so a visit's time is "about".
-    var lastVisitText: String? {
-        guard let lastVisit else { return nil }
-        let time = lastVisit.formatted(date: .omitted, time: .shortened)
-        let when = Calendar.current.isDateInToday(lastVisit)
-            ? time : lastVisit.formatted(.dateTime.month(.abbreviated).day()) + ", " + time
-        return (lastVisitKnown ? "About " : "Before ") + when
+    /// "5:43 PM" today, "Jan 1, 5:43 PM" before.
+    static func timeText(_ date: Date) -> String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDateInToday(date) ? time : date.formatted(.dateTime.month(.abbreviated).day()) + ", " + time
     }
 
     /// "+0.2 lb since Dec 27", from daily averages.
@@ -42,7 +40,7 @@ struct LitterHistory: Sendable {
     @MainActor
     static func trigger(_ hub: HubStore, _ robot: HubEntity) -> String {
         [Pets.catPart(hub, domain: "sensor", "_visits_today"),
-         Pets.robotPart(hub, robot, "_total_cycles"),
+         Pets.robotPart(hub, robot, "_status_code"),
          Pets.robotPart(hub, robot, "_pet_weight")]
             .map { $0?.state ?? "-" }.joined(separator: "|")
     }
@@ -52,17 +50,18 @@ struct LitterHistory: Sendable {
         if hub.showsLitterSample { return sample }
         var result = LitterHistory()
         let midnight = Calendar.current.startOfDay(for: Date())
-        if let cycles = Pets.robotPart(hub, robot, "_total_cycles"), let now = Pets.number(cycles) {
-            result.cyclesToday = cyclesToday(await rows(hub, cycles.entityId, since: midnight), now: now, midnight: midnight)
-        }
         let week = Calendar.current.date(byAdding: .day, value: -7, to: midnight) ?? midnight
+        if let status = Pets.robotPart(hub, robot, "_status_code") {
+            var changes = await states(hub, status.entityId, since: week)
+            // The newest change can take a few seconds to reach the history.
+            if let at = status.lastChanged, let last = changes.last, at > last.at { changes.append((at, status.state)) }
+            if !changes.isEmpty { result.cyclesToday = starts(of: "ccp", in: changes, since: midnight) }
+            result.lastCycle = lastEnd(of: "ccp", in: changes)
+            result.lastCat = changes.last { $0.state == "cd" }?.at
+        }
         if let visits = Pets.catPart(hub, domain: "sensor", "_visits_today") {
             let counts = await rows(hub, visits.entityId, since: week)
             result.countsVisits = counts.contains { ($0.value ?? 0) > 0 }
-            if let last = lastVisit(counts) {
-                result.lastVisit = last.at
-                result.lastVisitKnown = last.known
-            }
         }
         if let weight = Pets.robotPart(hub, robot, "_pet_weight") {
             let readings = await rows(hub, weight.entityId, since: week)
@@ -73,11 +72,28 @@ struct LitterHistory: Sendable {
         return result
     }
 
-    /// Cycles since midnight. Nil unless the hub had a reading at midnight.
-    static func cyclesToday(_ rows: [(at: Date, value: Double?)], now: Double, midnight: Date) -> Int? {
-        guard let first = rows.first, let start = first.value,
-              first.at <= midnight.addingTimeInterval(60), now >= start else { return nil }
-        return Int(now - start)
+    private static let gaps: Set<String> = ["unavailable", "unknown"]
+
+    /// How often a status began since a time. One that carries on across a
+    /// gap in readings, or from before the first row, isn't a new one.
+    static func starts(of code: String, in rows: [(at: Date, state: String)], since start: Date) -> Int {
+        var count = 0
+        var previous: String?
+        for row in rows where !gaps.contains(row.state) {
+            if row.state == code, let previous, previous != code, row.at >= start { count += 1 }
+            previous = row.state
+        }
+        return count
+    }
+
+    /// When a status last ended, or when it began if the readings stopped
+    /// during it. Nil while it has never ended.
+    static func lastEnd(of code: String, in rows: [(at: Date, state: String)]) -> Date? {
+        var found: Date?
+        for (row, next) in zip(rows, rows.dropFirst()) where row.state == code && next.state != code {
+            found = gaps.contains(next.state) ? row.at : next.at
+        }
+        return found
     }
 
     /// Whether a reading took more than one value, ignoring gaps and zeros.
@@ -85,28 +101,15 @@ struct LitterHistory: Sendable {
         Set(rows.compactMap { $0.value }.filter { $0 > 0 }).count > 1
     }
 
-    /// When the day's visit count last went up. The count starts again from
-    /// zero each day. A rise right after a gap in readings only says the visit
-    /// was before then.
-    static func lastVisit(_ rows: [(at: Date, value: Double?)]) -> (at: Date, known: Bool)? {
-        var found: (at: Date, known: Bool)?
-        var previous: (at: Date, value: Double)?
-        var gap = false
-        for row in rows {
-            guard let value = row.value else { gap = true; continue }
-            if let before = previous {
-                let sameDay = Calendar.current.isDate(before.at, inSameDayAs: row.at)
-                if value > (sameDay ? before.value : 0) { found = (row.at, !gap) }
-            }
-            previous = (row.at, value)
-            gap = false
-        }
-        return found
-    }
-
-    /// A reading's saved changes, oldest first; nil where it was unavailable.
+    /// A reading's saved values, oldest first; nil where it was unavailable.
     @MainActor
     private static func rows(_ hub: HubStore, _ entityId: String, since start: Date) async -> [(at: Date, value: Double?)] {
+        await states(hub, entityId, since: start).map { ($0.at, Double($0.state)) }
+    }
+
+    /// A reading's saved changes, oldest first.
+    @MainActor
+    private static func states(_ hub: HubStore, _ entityId: String, since start: Date) async -> [(at: Date, state: String)] {
         guard let data = try? await hub.restGet("api/history/period/\(start.ISO8601Format())", query: [
             URLQueryItem(name: "filter_entity_id", value: entityId),
             URLQueryItem(name: "end_time", value: Date().ISO8601Format()),
@@ -116,7 +119,7 @@ struct LitterHistory: Sendable {
         ]), let json = try? JSONDecoder().decode(JSONValue.self, from: data) else { return [] }
         return (json.array?.first?.array ?? []).compactMap { row in
             guard let state = row["state"]?.string, let at = HubDate.parse(row["last_changed"]?.string) else { return nil }
-            return (at, Double(state))
+            return (at, state)
         }
     }
 
@@ -139,7 +142,7 @@ struct LitterHistory: Sendable {
     }
 
     private static var sample: LitterHistory {
-        LitterHistory(cyclesToday: 3, lastVisit: Date().addingTimeInterval(-3 * 3600),
+        LitterHistory(cyclesToday: 3, lastCycle: Date().addingTimeInterval(-3 * 3600 + 780), lastCat: Date().addingTimeInterval(-3 * 3600),
                       countsVisits: !UserDefaults.standard.bool(forKey: "JarvisLitterNoWeight"),
                       weightIsRecent: !UserDefaults.standard.bool(forKey: "JarvisLitterNoWeight"),
                       loaded: true,
