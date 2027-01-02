@@ -270,6 +270,7 @@ struct HubImage: View {
 struct PetsTile: View {
     @Environment(HubStore.self) private var hub
     @State private var weighIns: [Double] = []
+    @State private var history = LitterHistory()
 
     /// "Halo:", "Fi:", "Litter-Robot:" in bold light blue (Brian, 2026-12-27).
     /// First letter up after a label: "Drawer getting full" (Brian, 2026-12-27).
@@ -295,6 +296,9 @@ struct PetsTile: View {
             }
             .task(id: robot.flatMap { Pets.robotPart(hub, $0, "_pet_weight")?.state }) {
                 weighIns = await Pets.catWeighIns(hub)
+            }
+            .task(id: robot.map { LitterHistory.trigger(hub, $0) }) {
+                if let robot { history = await LitterHistory.load(hub, robot) }
             }
         }
     }
@@ -380,9 +384,9 @@ struct PetsTile: View {
     }
 
     /// "90% · 2 visits today" (Brian, 2027-01-01).
-    private static func litterText(_ hub: HubStore, _ robot: HubEntity) -> String? {
+    private static func litterText(_ hub: HubStore, _ robot: HubEntity, countsVisits: Bool) -> String? {
         let level = Pets.number(Pets.robotPart(hub, robot, "_litter_level")).map { "\(Int($0))%" }
-        let visits = Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today"))
+        let visits = (countsVisits ? Pets.number(Pets.catPart(hub, domain: "sensor", "_visits_today")) : nil)
             .map { Int($0) == 1 ? "1 visit today" : "\(Int($0)) visits today" }
         let parts = [level, visits].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -415,13 +419,14 @@ struct PetsTile: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            if let litter = Self.litterText(hub, robot) {
+            if let litter = Self.litterText(hub, robot, countsVisits: history.countsVisits) {
                 (Self.source("Litter") + Text(litter))
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(2)
             }
-            if let weight {
+            // An old weight isn't shown as if it were from the last visit.
+            if let weight, history.weightIsRecent {
                 (Self.source("Weight") + Text(weight))
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
@@ -640,7 +645,7 @@ struct PetsScreen: View {
                             Text(Pets.robotStatusText(hub, robot))
                                 .font(.title2.weight(.semibold))
                                 .foregroundStyle(attention ? Theme.alert : (Pets.drawerGettingFull(hub, robot) ? Theme.warm : Theme.text))
-                            if let visits { Text(Int(visits) == 1 ? "1 visit today" : "\(Int(visits)) visits today").foregroundStyle(Theme.secondary) }
+                            if let visits, litter.countsVisits { Text(Int(visits) == 1 ? "1 visit today" : "\(Int(visits)) visits today").foregroundStyle(Theme.secondary) }
                         }
                     }
                     if let drawer {
@@ -656,7 +661,14 @@ struct PetsScreen: View {
                     }
                     if let level { fact("Litter level", "\(Int(level))%") }
                     if let text = litter.lastVisitText { fact("Last visit", text) }
-                    if let lastWeight { fact("Weight at last visit", String(format: "%.1f lb", lastWeight)) }
+                    if let lastWeight {
+                        fact(litter.weightIsRecent ? "Weight at last visit" : "Last recorded weight", String(format: "%.1f lb", lastWeight))
+                        if litter.loaded && !litter.weightIsRecent {
+                            Label("The robot hasn't recorded a new weight in the last week, so it can't count visits either.", systemImage: "info.circle")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.warm)
+                        }
+                    }
                     if let trend = litter.trendText { fact("Weight trend", trend) }
                     ForEach(Pets.robotUse(hub, robot, cyclesToday: litter.cyclesToday)) { fact($0.title, $0.value) }
                     if laserDirty { Label("The sensor laser needs cleaning", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.alert) }

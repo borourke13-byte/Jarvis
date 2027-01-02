@@ -8,6 +8,15 @@ struct LitterHistory: Sendable {
     /// False when the visit happened while the hub wasn't getting readings,
     /// so it only knows the visit was before `lastVisit`.
     var lastVisitKnown = true
+    /// Whisker counts visits from weigh-ins, so without any the hub says 0
+    /// however often the cat goes in. Only true once the hub has counted a
+    /// visit in the last week (Brian's log, 2027-01-01).
+    var countsVisits = false
+    /// Whether the robot's weight changed in the last week. It keeps its last
+    /// reading for good, and a real weigh-in is never the same to 0.01 lb.
+    var weightIsRecent = false
+    /// The hub answered with the weight's history, so "no new weight" is known.
+    var loaded = false
     /// Average weight per day, oldest first.
     var weights: [(day: Date, pounds: Double)] = []
 
@@ -22,7 +31,7 @@ struct LitterHistory: Sendable {
 
     /// "+0.2 lb since Dec 27", from daily averages.
     var trendText: String? {
-        guard let first = weights.first, let last = weights.last, weights.count > 1 else { return nil }
+        guard weightIsRecent, let first = weights.first, let last = weights.last, weights.count > 1 else { return nil }
         let change = ((last.pounds - first.pounds) * 10).rounded() / 10
         let since = " since " + first.day.formatted(.dateTime.month(.abbreviated).day())
         if change == 0 { return "No change" + since }
@@ -46,13 +55,19 @@ struct LitterHistory: Sendable {
         if let cycles = Pets.robotPart(hub, robot, "_total_cycles"), let now = Pets.number(cycles) {
             result.cyclesToday = cyclesToday(await rows(hub, cycles.entityId, since: midnight), now: now, midnight: midnight)
         }
-        if let visits = Pets.catPart(hub, domain: "sensor", "_visits_today"),
-           let week = Calendar.current.date(byAdding: .day, value: -7, to: midnight),
-           let last = lastVisit(await rows(hub, visits.entityId, since: week)) {
-            result.lastVisit = last.at
-            result.lastVisitKnown = last.known
+        let week = Calendar.current.date(byAdding: .day, value: -7, to: midnight) ?? midnight
+        if let visits = Pets.catPart(hub, domain: "sensor", "_visits_today") {
+            let counts = await rows(hub, visits.entityId, since: week)
+            result.countsVisits = counts.contains { ($0.value ?? 0) > 0 }
+            if let last = lastVisit(counts) {
+                result.lastVisit = last.at
+                result.lastVisitKnown = last.known
+            }
         }
         if let weight = Pets.robotPart(hub, robot, "_pet_weight") {
+            let readings = await rows(hub, weight.entityId, since: week)
+            result.weightIsRecent = changed(readings)
+            result.loaded = !readings.isEmpty
             result.weights = await dailyWeights(hub, weight.entityId)
         }
         return result
@@ -63,6 +78,11 @@ struct LitterHistory: Sendable {
         guard let first = rows.first, let start = first.value,
               first.at <= midnight.addingTimeInterval(60), now >= start else { return nil }
         return Int(now - start)
+    }
+
+    /// Whether a reading took more than one value, ignoring gaps and zeros.
+    static func changed(_ rows: [(at: Date, value: Double?)]) -> Bool {
+        Set(rows.compactMap { $0.value }.filter { $0 > 0 }).count > 1
     }
 
     /// When the day's visit count last went up. The count starts again from
@@ -120,6 +140,9 @@ struct LitterHistory: Sendable {
 
     private static var sample: LitterHistory {
         LitterHistory(cyclesToday: 3, lastVisit: Date().addingTimeInterval(-3 * 3600),
+                      countsVisits: !UserDefaults.standard.bool(forKey: "JarvisLitterNoWeight"),
+                      weightIsRecent: !UserDefaults.standard.bool(forKey: "JarvisLitterNoWeight"),
+                      loaded: true,
                       weights: [(Date().addingTimeInterval(-5 * 24 * 3600), 11.2), (Date(), 11.4)])
     }
 }
