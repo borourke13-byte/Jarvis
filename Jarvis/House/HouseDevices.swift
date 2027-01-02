@@ -37,6 +37,7 @@ enum House {
 
     static func entity(_ hub: HubStore, _ device: HousePlan.Device) -> HubEntity? {
         if let id = ids[device.id] { return hub.entities[id] }
+        if isPatioLight(device) { return patioSwitch(hub, byDoor: device.id == "patiolamp") }
         switch device.k {
         case .thermo: return hub.list("climate").first
         case .garage: return Garage.doors(hub).first
@@ -50,6 +51,20 @@ enum House {
         }
     }
 
+    /// The string lights, and the carriage light by the patio doors.
+    static func isPatioLight(_ device: HousePlan.Device) -> Bool { device.id.hasPrefix("patio") }
+
+    /// Brian adds these two after the house was drawn (2027-01-02), so they go
+    /// by name: "Patio Lights" and "Patio Door Light". The shortest name wins,
+    /// since a switch can bring extras such as "Patio Lights LED".
+    private static func patioSwitch(_ hub: HubStore, byDoor: Bool) -> HubEntity? {
+        (hub.list("switch") + hub.list("light")).filter {
+            let name = $0.name.lowercased()
+            return name.contains("patio") && name.contains("light") && name.contains("door") == byDoor
+        }
+        .min { ($0.name.count, $0.entityId) < ($1.name.count, $1.entityId) }
+    }
+
     static func isKitchenLight(_ device: HousePlan.Device) -> Bool { device.id.hasPrefix("kitchen") }
 
     static func isOn(_ hub: HubStore, _ device: HousePlan.Device) -> Bool {
@@ -57,7 +72,7 @@ enum House {
         // For checking the lighting in the simulator, which has no hub:
         // launched with "-JarvisHouseSample YES", a few lights look on.
         if hub.status == .notSetUp, UserDefaults.standard.bool(forKey: "JarvisHouseSample") {
-            return ["kitchen1", "kitchen2", "kitchen3", "tree", "lrtv"].contains(device.id)
+            return ["kitchen1", "kitchen2", "kitchen3", "tree", "lrtv", "patio", "patiolamp"].contains(device.id)
         }
         #endif
         guard let entity = Self.entity(hub, device), !entity.isOffline else { return false }
@@ -153,7 +168,7 @@ enum House {
     /// said nothing (Brian, 2026-12-29). Nil when there's nothing to name.
     static func summary(_ hub: HubStore, _ things: [HubEntity]) -> String? {
         // A plug placed on the plan as a light runs a lamp or the tree.
-        let lamps = Set((HousePlan.shared?.devices ?? []).filter { $0.k == .light }.compactMap { ids[$0.id] })
+        let lamps = Set((HousePlan.shared?.devices ?? []).filter { $0.k == .light }.compactMap { entity(hub, $0)?.entityId })
         var lights = 0, plugs = 0, tvs = 0, sonos = 0, speakers = 0
         for thing in things {
             if thing.domain == "media_player" {
@@ -192,9 +207,9 @@ enum House {
     /// The last doorbell press the house turned to.
     static var answeredRing: Date?
 
-    static func place(_ entity: HubEntity) -> String? {
+    static func place(_ hub: HubStore, _ entity: HubEntity) -> String? {
         guard let plan = HousePlan.shared,
-              let device = plan.devices.first(where: { ids[$0.id] == entity.entityId }) else { return nil }
+              let device = plan.devices.first(where: { ids[$0.id] == entity.entityId || (isPatioLight($0) && Self.entity(hub, $0)?.entityId == entity.entityId) }) else { return nil }
         return plan.place(of: device)
     }
 
@@ -249,14 +264,17 @@ enum House {
     static func look(_ hub: HubStore, floor: HouseFloor, at date: Date) -> HouseLook {
         guard let plan = HousePlan.shared else { return HouseLook(floor: floor) }
         let lit = plan.devices.filter { ($0.k == .light || $0.k == .tv) && isOn(hub, $0) }
-        let here = lit.filter { $0.f == floor }
+        // The patio's own lights don't light a room.
+        let here = lit.filter { $0.f == floor && !isPatioLight($0) }
         return HouseLook(
             floor: floor,
             shield: shield(hub),
             litRooms: Set(here.filter { $0.k == .light }.compactMap { plan.room(of: $0)?.id }),
             lamps: here.map { HouseLook.Lamp(position: HousePlan.point($0.x, $0.y, height: 5), isScreen: $0.k == .tv) },
-            firstFloorLit: lit.contains { $0.f == .first },
+            firstFloorLit: lit.contains { $0.f == .first && !isPatioLight($0) },
             upstairsLit: lit.contains { $0.f == .up },
+            patioLit: lit.contains { $0.id == "patio" },
+            patioLampLit: lit.contains { $0.id == "patiolamp" },
             garageOpen: plan.devices.contains { $0.k == .garage && isOn(hub, $0) },
             sky: floor == .out ? sky(hub, at: date) : nil
         )

@@ -19,6 +19,9 @@ struct HouseLook: Equatable {
     var lamps: [Lamp] = []
     var firstFloorLit = false
     var upstairsLit = false
+    /// The string lights over the patio, and the carriage light by its doors.
+    var patioLit = false
+    var patioLampLit = false
     var garageOpen = false
     /// The daylight outside. Nil, and on the floors, an even light.
     var sky: HouseSky?
@@ -331,6 +334,7 @@ final class HouseScene {
     private let weather = HouseWeather()
     private let fog = HouseFog()
     private let leaves = HouseLeaves()
+    private let patio = HousePatio()
     /// Dark except while lightning lights up the house.
     private let flashNode = SCNNode()
     private var lastStrike: HouseStrike?
@@ -371,6 +375,8 @@ final class HouseScene {
             }
             if !role.isEmpty { roles[role, default: []].append(node) }
         }
+        patio.hang(plan.patioBulbs ?? [])
+        floors[.out]?.addChildNode(patio.node)
         for room in plan.rooms {
             let slab = SCNBox(width: CGFloat(room.w), height: 0.12, length: CGFloat(room.d), chamferRadius: 0)
             let material = Self.material(0x46566C)
@@ -416,6 +422,8 @@ final class HouseScene {
         roles["doorShut"]?.forEach { $0.isHidden = look.garageOpen }
         roles["doorOpen"]?.forEach { $0.isHidden = !look.garageOpen }
         roles["lawn"]?.forEach { $0.isHidden = !look.showsLawn }
+        patio.show(lights: look.patioLit, lamp: look.patioLampLit, night: 1 - (look.sky?.day ?? 1),
+                   bulb: roles["patioLamp"] ?? [], filament: roles["patioFilament"] ?? [])
         glow("firstWindows", look.firstFloorLit)
         glow("upWindows", look.upstairsLit)
         for (id, material) in slabs {

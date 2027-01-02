@@ -16,7 +16,12 @@ struct HouseSky: Equatable {
     /// How far the moon is ahead of the sun, in degrees: 0 new, 90 first
     /// quarter, 180 full, 270 last quarter.
     let moon: Double
+    /// How much of the sky is clouds, when that's the whole story: rain, snow
+    /// and fog have looks of their own.
+    let clouds: Clouds?
     private let isClear: Bool
+
+    enum Clouds: Equatable { case partly, mostly, full }
 
     enum Hanging: Equatable { case sun, moon }
 
@@ -42,8 +47,16 @@ struct HouseSky: Equatable {
         self.moon = moon.rounded()
         isClear = ["sunny", "clear", "clear-night"].contains(weather ?? "")
         switch weather ?? "" {
-        case "partlycloudy", "windy-variant": (sunshine, skylight) = (0.6, 1.1)
-        case "cloudy": (sunshine, skylight) = (0.07, 1.25)
+        case "partlycloudy": clouds = .partly
+        // The hub's "windy-variant" is mostly cloudy or overcast, with wind.
+        case "mostlycloudy", "windy-variant": clouds = .mostly
+        case "cloudy": clouds = .full
+        default: clouds = nil
+        }
+        switch weather ?? "" {
+        case "partlycloudy": (sunshine, skylight) = (0.6, 1.1)
+        case "mostlycloudy", "windy-variant": (sunshine, skylight) = (0.2, 1.2)
+        case "cloudy": (sunshine, skylight) = (0.05, 1.45)
         case "rainy", "lightning", "lightning-rainy", "pouring", "hail": (sunshine, skylight) = (0.02, 1)
         case "snowy", "snowy-rainy": (sunshine, skylight) = (0.05, 1.35)
         case "flurries": (sunshine, skylight) = (0.3, 1.2)

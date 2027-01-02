@@ -1,8 +1,9 @@
 import Foundation
 import Observation
 
-/// How hard it's raining or snowing. The hub's National Weather Service
-/// connector only says "rainy" or "snowy", so the strength comes from the
+/// How hard it's raining or snowing, and how much of the sky is clouds. The hub's National Weather Service
+/// connector only says "rainy" or "snowy", and "cloudy" for mostly cloudy and
+/// overcast alike, so the rest comes from the
 /// same weather station's own latest report. Only the station's public code
 /// (from the hub) is sent, never where the house is.
 @Observable
@@ -12,6 +13,7 @@ final class StationReport {
 
     private(set) var isHeavyRain = false
     private(set) var isFlurries = false
+    private(set) var isMostlyCloudy = false
     /// The station's own words, such as "Haze".
     private(set) var words: String?
     private var measured: Date?
@@ -25,12 +27,14 @@ final class StationReport {
     private static let flurriesVisibility = 4800.0
 
     /// The hub's word for the weather, or a closer one: "pouring" for heavy
-    /// rain, "flurries" for very light snow.
+    /// rain, "flurries" for very light snow, "mostlycloudy" when the sky still
+    /// has gaps.
     func refine(_ state: String) -> String {
         guard isCurrent else { return state }
         switch state {
         case "rainy" where isHeavyRain: return "pouring"
         case "snowy" where isFlurries: return "flurries"
+        case "cloudy" where isMostlyCloudy: return "mostlycloudy"
         default: return state
         }
     }
@@ -67,6 +71,12 @@ final class StationReport {
         let isLight = snow.isEmpty ? text.contains("light snow") : snow.allSatisfy { $0.strength == "light" }
         // The report gives visibility in meters.
         let sight = report["visibility"]?["value"]?.double ?? 0
+        // Each layer says how much it covers: BKN is broken, with gaps; OVC is
+        // overcast, and VV a sky that can't be seen at all.
+        let layers = (report["cloudLayers"]?.array ?? []).compactMap { $0["amount"]?.string }
+        isMostlyCloudy = layers.isEmpty
+            ? text.contains("mostly cloudy")
+            : layers.contains("BKN") && !layers.contains("OVC") && !layers.contains("VV")
         isFlurries = text.contains("flurr") || (isLight && sight >= Self.flurriesVisibility)
     }
 }
