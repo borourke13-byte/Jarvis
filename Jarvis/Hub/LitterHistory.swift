@@ -195,9 +195,4 @@ extension Pets {
         "motor_fault_short": "Motor shorted", "motor_ot_amps": "Motor overloaded",
         "motor_disconnected": "Motor disconnected",
     ]
-
-    private static func words(_ state: String) -> String {
-        let text = state.replacingOccurrences(of: "_", with: " ")
-        return text.prefix(1).uppercased() + text.dropFirst()
-    }
 }
