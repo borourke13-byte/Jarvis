@@ -976,7 +976,7 @@ final class HubStore {
     }
 
     /// The weather now, in the hub's words, plus "flurries" for very light
-    /// snow and "pouring" for heavy rain, which the National Weather Service
+    /// snow, "pouring" for heavy rain and "mostlycloudy", which the National Weather Service
     /// connector doesn't tell apart. Nil while it isn't reporting.
     var weatherCondition: String? {
         guard let weather = weatherEntity, !weather.isOffline else { return nil }

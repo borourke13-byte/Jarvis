@@ -1001,6 +1001,7 @@ enum WeatherText {
         switch state {
         case "clear-night": return "Clear"
         case "partlycloudy": return "Partly Cloudy"
+        case "mostlycloudy": return "Mostly Cloudy"
         case "fog": return "Foggy"
         case "pouring": return "Heavy Rain"
         case "flurries": return "Flurries"
@@ -1018,7 +1019,7 @@ enum WeatherText {
         case "sunny": return "sun.max.fill"
         case "clear-night": return "moon.stars.fill"
         case "partlycloudy": return "cloud.sun.fill"
-        case "cloudy": return "cloud.fill"
+        case "cloudy", "mostlycloudy": return "cloud.fill"
         case "rainy": return "cloud.rain.fill"
         case "pouring": return "cloud.heavyrain.fill"
         case "lightning", "lightning-rainy": return "cloud.bolt.rain.fill"

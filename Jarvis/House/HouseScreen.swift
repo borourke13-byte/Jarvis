@@ -42,7 +42,7 @@ struct HouseScreen: View {
                 ZStack {
                     // Behind the house, which hides what it stands in front of.
                     if floor == .out, topBars > 0, let sky = look.sky {
-                        HouseSkyView(sky: sky, strike: strike, reduceMotion: reduceMotion, top: topBars, wide: wide)
+                        HouseSkyView(sky: sky, strike: strike, reduceMotion: reduceMotion, isActive: scenePhase != .background, top: topBars, wide: wide)
                     }
                     HouseStage(pose: view(in: space.size, wide: wide, sky: look.sky).pose(in: space.size)) { pose in
                         picture(plan, look: look, pose: pose, in: space.size, wide: wide)
@@ -287,7 +287,11 @@ struct HouseScreen: View {
     private func shownDevices(_ plan: HousePlan) -> [HousePlan.Device] {
         if case .room(let id) = focus, let room = plan.room(id: id) { return plan.devices(in: room) }
         // What sits out in the yard is far off the floor's edge.
-        return plan.devices.filter { floor == .out ? $0.isOutside : $0.f == floor && $0.y > -1 && $0.y < 46 }
+        return plan.devices.filter {
+            // A switch Brian hasn't added to the hub yet has no pin.
+            if House.isPatioLight($0), House.entity(hub, $0) == nil { return false }
+            return floor == .out ? $0.isOutside : $0.f == floor && $0.y > -1 && $0.y < 46
+        }
     }
 
     /// Where the pins go. Pins that would cover each other are nudged apart.
@@ -945,7 +949,7 @@ private struct HousePanelView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(entity.domain == "media_player" ? MediaText.name(entity, hub) : entity.name)
                                 .foregroundStyle(Theme.text)
-                            if let place = House.place(entity) {
+                            if let place = House.place(hub, entity) {
                                 Text(place).font(.caption).foregroundStyle(Theme.secondary)
                             }
                         }

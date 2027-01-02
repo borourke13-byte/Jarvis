@@ -13,7 +13,8 @@ struct HousePlan: Decodable {
     /// Triangles that share a material. Coordinates are thousandths of a foot.
     struct Part: Decodable {
         let group: String
-        /// "doorShut", "doorOpen", "firstWindows", "upWindows", or empty.
+        /// "doorShut", "doorOpen", "firstWindows", "upWindows", "patioLamp",
+        /// "patioFilament", or empty.
         let role: String
         let color: String
         /// "shingle", "brick", "stucco" or "glow", or empty for a plain color.
@@ -72,6 +73,8 @@ struct HousePlan: Decodable {
     let parts: [Part]
     let rooms: [Room]
     let devices: [Device]
+    /// The string lights' bulbs over the patio, in thousandths of a foot.
+    let patioBulbs: [[Int]]?
 
     static func point(_ x: Double, _ y: Double, height: Double) -> SIMD3<Float> {
         SIMD3(Float(x - 25), Float(height), Float(y - 24))
