@@ -36,26 +36,31 @@ struct LitterHistory: Sendable {
         return String(format: "%@%.1f lb", change > 0 ? "+" : "−", abs(change)) + since
     }
 
-    /// Changes whenever one of the readings behind the history does.
+    /// Changes whenever one of the readings behind the history does, and at
+    /// midnight. The times matter as well as the states: a visit and cycle
+    /// while the iPhone was asleep start and end on the same "ready".
     @MainActor
     static func trigger(_ hub: HubStore, _ robot: HubEntity) -> String {
         [Pets.catPart(hub, domain: "sensor", "_visits_today"),
          Pets.robotPart(hub, robot, "_status_code"),
          Pets.robotPart(hub, robot, "_pet_weight")]
-            .map { $0?.state ?? "-" }.joined(separator: "|")
+            .map { "\($0?.state ?? "-")@\($0?.lastChanged?.timeIntervalSince1970 ?? 0)" }.joined(separator: "|")
+            + "|\(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970)|\(hub.status == .connected)"
     }
 
+    /// Nil when the hub didn't answer, so what's shown already stays.
     @MainActor
-    static func load(_ hub: HubStore, _ robot: HubEntity) async -> LitterHistory {
+    static func load(_ hub: HubStore, _ robot: HubEntity) async -> LitterHistory? {
         if hub.showsLitterSample { return sample }
         var result = LitterHistory()
         let midnight = Calendar.current.startOfDay(for: Date())
         let week = Calendar.current.date(byAdding: .day, value: -7, to: midnight) ?? midnight
         if let status = Pets.robotPart(hub, robot, "_status_code") {
             var changes = await states(hub, status.entityId, since: week)
+            guard !changes.isEmpty, !Task.isCancelled else { return nil }
             // The newest change can take a few seconds to reach the history.
             if let at = status.lastChanged, let last = changes.last, at > last.at { changes.append((at, status.state)) }
-            if !changes.isEmpty { result.cyclesToday = starts(of: "ccp", in: changes, since: midnight) }
+            result.cyclesToday = starts(of: "ccp", in: changes, since: midnight)
             result.lastCycle = lastEnd(of: "ccp", in: changes)
             result.lastCat = changes.last { $0.state == "cd" }?.at
         }

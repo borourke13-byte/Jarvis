@@ -286,7 +286,7 @@ struct PetsTile: View {
                 weighIns = await Pets.catWeighIns(hub)
             }
             .task(id: robot.map { LitterHistory.trigger(hub, $0) }) {
-                if let robot { history = await LitterHistory.load(hub, robot) }
+                if let robot, let fresh = await LitterHistory.load(hub, robot) { history = fresh }
             }
         }
     }
@@ -447,7 +447,7 @@ struct PetsScreen: View {
         if let robot = Pets.litterRobot(hub) {
             robotPanel(robot)
                 .task(id: LitterHistory.trigger(hub, robot)) {
-                    litter = await LitterHistory.load(hub, robot)
+                    if let fresh = await LitterHistory.load(hub, robot) { litter = fresh }
                 }
         }
         if !Halo.present(hub) {
