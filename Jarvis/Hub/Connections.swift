@@ -226,7 +226,7 @@ final class Connections {
            Date().timeIntervalSince(seen) > 6 * 3600 {
             results.append(.init(id: "litter-seen", name: "Litter Robot", ok: false,
                                  detail: "Hasn't checked in with Whisker since \(seen.formatted(date: .abbreviated, time: .shortened))",
-                                 fix: "Check that the Litter Robot is powered on and on Wi-Fi (the Whisker app shows whether it's online). Emptying a full drawer can clear an error."))
+                                 fix: "Open the Whisker app. If it shows newer readings, the hub's connection is stuck: on the hub, Settings > Devices & services > Whisker, turn it off and on again. If the Whisker app is behind too, check that the robot is powered on and on Wi-Fi."))
         }
         return results
     }
@@ -279,7 +279,7 @@ final class Connections {
         "nest": "On the hub: Settings > Repairs > Nest, and sign in with the Google account that owns the cameras (pick the right account in Safari).",
         "rainbird": "The Rain Bird controller's address changed when the hub moved. On the hub: Settings > Devices & services > Rain Bird > Reconfigure with its address (192.168.4.83) and the controller's own password. Winterized, so this can wait until spring.",
         "halo_collar": "On the hub: Settings > Devices & services > Halo Collar > Reconfigure, and use Browser sign-in on a computer (copy the haloapp://callback link back into the hub within a few minutes).",
-        "litterrobot": "On the hub: Settings > Devices & services > Litter-Robot > Reconfigure, and sign in with your Whisker account. Also check the robot is on Wi-Fi.",
+        "litterrobot": "On the hub: Settings > Devices & services > Whisker > Reconfigure, and sign in with your Whisker account. Also check the robot is on Wi-Fi.",
         "tryfi": "On the hub: Settings > Devices & services > TryFi > Reconfigure, and sign in with your Fi account.",
         "uconnect": "On the hub: Settings > Devices & services > Uconnect > Reconfigure, and sign in with your Mopar/Uconnect account.",
         "mbapi2020": "On the hub: Settings > Devices & services > MercedesME > Reconfigure, and sign in with your Mercedes co-user account (stay signed out of the Mercedes app on your phone).",

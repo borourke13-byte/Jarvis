@@ -1150,6 +1150,36 @@ final class HubStore {
         try? await restGet("/api/camera_proxy/\(entityId)")
     }
 
+    // MARK: Samples
+
+    /// The simulator has no hub: "-JarvisLitterSample YES" fills the Pets card
+    /// and page with made-up Litter-Robot readings, only while no hub is set up.
+    var showsLitterSample: Bool {
+        status == .notSetUp && UserDefaults.standard.bool(forKey: "JarvisLitterSample")
+    }
+
+    func loadLitterSample() {
+        guard showsLitterSample, platforms["vacuum.litter_robot_4_litter_box"] == nil else { return }
+        let now = Date()
+        let sleep = Calendar.current.startOfDay(for: now).addingTimeInterval(22 * 3600)
+        let readings: [(String, String)] = [
+            ("vacuum.litter_robot_4_litter_box", "docked"), ("sensor.litter_robot_4_status_code", "rdy"),
+            ("sensor.litter_robot_4_waste_drawer", "21"), ("sensor.litter_robot_4_litter_level", "90"),
+            ("sensor.litter_robot_4_pet_weight", "11.4"), ("sensor.litter_robot_4_last_seen", now.ISO8601Format()),
+            ("sensor.litter_robot_4_total_cycles", "1284"), ("sensor.litter_robot_4_hopper_status", "enabled"),
+            ("sensor.litter_robot_4_sleep_mode_start_time", sleep.ISO8601Format()),
+            ("sensor.litter_robot_4_sleep_mode_end_time", sleep.addingTimeInterval(8 * 3600).ISO8601Format()),
+            ("binary_sensor.litter_robot_4_power_status", "on"), ("binary_sensor.litter_robot_4_sleeping", "off"),
+            ("select.litter_robot_4_clean_cycle_wait_time_minutes", "7"), ("select.litter_robot_4_globe_light", "auto"),
+            ("select.litter_robot_4_globe_brightness", "medium"), ("select.litter_robot_4_panel_brightness", "low"),
+            ("switch.litter_robot_4_panel_lockout", "off"), ("sensor.sample_cat_visits_today", "2"),
+        ]
+        for (id, state) in readings {
+            entities[id] = HubEntity(entityId: id, state: state)
+            platforms[id] = "litterrobot"
+        }
+    }
+
     // MARK: Lookups used by the screens
 
     func list(_ domain: String) -> [HubEntity] {
